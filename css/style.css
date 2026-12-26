@@ -177,6 +177,7 @@ button.btn.ok { background: var(--ok); color: #06180f; border-color: transparent
 button.btn.danger { background: rgba(255,90,95,.18); color: #ff9a9e; border-color: rgba(255,90,95,.4); }
 .btn-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
 .btn-row .btn { flex: 1; }
+.btn-row + label.field { margin-top: 10px; }
 
 select.wide, button.wide { width: 100%; }
 button.btn:disabled { opacity: .45; cursor: not-allowed; }
@@ -211,7 +212,7 @@ details.section:not(.step) > summary { justify-content: space-between; }
   text-align: center; font-family: ui-monospace, monospace; font-size: 18px;
   font-weight: 700; letter-spacing: .12em; color: var(--fg);
 }
-.small { font-size: 11px; color: var(--muted); line-height: 1.4; }
+.small { font-size: 12px; color: var(--muted); line-height: 1.4; }
 .mono { font-family: ui-monospace, monospace; }
 
 .table { width: 100%; border-collapse: collapse; font-size: 11px; }
@@ -250,4 +251,5 @@ details.section:not(.step) > summary { justify-content: space-between; }
 
 .stage-desc { margin: 8px 0; font-size: 12px; line-height: 1.45; color: #b4c0ce; }
 .warn-text { color: var(--warn); }
+.warn-text:empty { display: none; }
 #stageSelect optgroup { color: var(--muted); font-style: normal; }

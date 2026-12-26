@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>DryFireSim — Browser Dry-Fire Practice Range</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b0e12'/%3E%3Cg fill='none' stroke='%234aa3ff' stroke-width='2.5'%3E%3Ccircle cx='16' cy='16' r='8'/%3E%3Cpath d='M16 3v8M16 21v8M3 16h8M21 16h8'/%3E%3C/g%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./css/style.css" />
 </head>
 <body class="drawer-open">
@@ -121,6 +122,7 @@
         <summary><span class="dot">1</span>Screen &amp; distance<span class="val" id="chkScreenVal"></span></summary>
         <p class="small">Go fullscreen, then enter your screen size and how far your eye is from it. These set the true size of the targets.</p>
         <div class="btn-row"><button id="setupFullscreenBtn" class="btn">Fullscreen</button></div>
+        <p id="widthWarn" class="small warn-text"></p>
         <label class="field">Screen diagonal (in)<input id="monDiagIn" type="number" min="9" max="100" step="0.1" /></label>
         <label class="field">or screen width (mm)<input id="monWidthMm" type="number" min="200" max="2300" step="1" value="597" /></label>
         <label class="field">Eye to screen (ft)<input id="viewDistFt" type="number" min="1.7" max="40" step="0.1" /></label>
@@ -140,12 +142,22 @@
 
       <details class="section step" id="stepLock">
         <summary><span class="dot">3</span>Camera sees the screen<span class="val" id="chkLockVal"></span></summary>
-        <p class="small">Clamp the phone to the rifle or scope body. On the phone, tap <strong>Start Camera</strong>, point it here until the markers are outlined, then tap <strong>Lock Focus</strong> once the picture is sharp.</p>
+        <p class="small">Clamp the phone to the rifle or scope body. On the phone, tap <strong>Start Camera</strong> and point it here until the markers are outlined. If the picture is blurry, tap <strong>Refocus &amp; Lock</strong>.</p>
         <p class="small">This panel covers three of the eight markers. Tracking works with the rest and improves when the panel closes.</p>
       </details>
 
+      <details class="section step" id="stepTrigger">
+        <summary><span class="dot">4</span>Trigger sound<span class="val" id="chkTriggerVal"></span></summary>
+        <p class="small">The phone listens for your trigger. Teach it the sound with four dry pulls, so that resets and other noises are ignored. Instructions appear here in large text.</p>
+        <p class="small">Or skip this and tap FIRE on the phone for each shot.</p>
+        <div class="btn-row">
+          <button id="trainStepBtn" class="btn primary">Train Trigger (4×)</button>
+          <button id="skipTriggerBtn" class="btn">Skip</button>
+        </div>
+      </details>
+
       <details class="section step" id="stepZero">
-        <summary><span class="dot">4</span>Zero the rifle<span class="val" id="chkZeroVal"></span></summary>
+        <summary><span class="dot">5</span>Zero the rifle<span class="val" id="chkZeroVal"></span></summary>
         <p class="small">Aim through your scope at the center dot and dry fire three times. Zero again if the phone moves on its mount, or its focus or zoom changes.</p>
         <div class="btn-row">
           <button id="zeroStartBtn" class="btn primary">Start Zero (3×)</button>
@@ -154,6 +166,7 @@
       </details>
 
       <button id="shootModeBtn" class="btn ok wide" disabled>Finish setup to shoot</button>
+      <p id="awakeNote" class="small warn-text"></p>
 
       <details class="section" style="margin-top:10px">
         <summary>Advanced</summary>
@@ -165,7 +178,6 @@
         <label class="field">Marker size<input id="markerSize" type="range" min="0.05" max="0.16" step="0.01" value="0.09" /></label>
         <div class="btn-row">
           <button id="remoteLensBtn" class="btn">Lens Cal on Phone</button>
-          <button id="remoteTrainBtn" class="btn">Train Click on Phone</button>
         </div>
         <div class="stats-grid" style="margin-top:8px">
           <div class="stat"><span>Zero Spread</span><strong id="zeroSpread">—</strong></div>

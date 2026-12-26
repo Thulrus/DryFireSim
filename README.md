@@ -22,7 +22,7 @@ Phone cameras and microphones require HTTPS, which GitHub Pages provides. To hos
 1. Open https://thulrus.github.io/DryFireSim/ on your PC.
 2. Confirm the safety check. The **Setup** tab then walks you through each step, starting with screen size and viewing distance.
 3. Scan the QR code with your phone (opens `phone.html`).
-4. On the phone: tap **Start Camera**, point it at the screen, and tap **Lock Focus** once the picture is sharp. Then tap **Turn Mic On** and **Train Click (4×)** and follow the prompts: pull and hold, then let go. This teaches it to ignore the trigger reset and other sounds.
+4. On the phone, the blue button at the bottom always shows the next step: **Start Camera**, **Turn Mic On**, then **Train Trigger**. Point the phone at the screen until the markers are outlined, and tap **Refocus & Lock** if the picture is blurry. To train, follow the prompts on either screen: pull and hold, then let go. This teaches it to ignore the trigger reset and other sounds. You can skip the mic and tap **FIRE** instead.
 5. On the PC: tap **Start Zero (3×)**, aim at the center dot, and dry fire 3 times.
 6. Pick a stage in the **Range** tab and practice. **Start** on the phone's Shoot screen begins scored stages.
 
@@ -33,6 +33,8 @@ node tools/serve.mjs
 This generates a self-signed certificate in `.cert/` (using `openssl`) and serves both `index.html` and `phone.html` over HTTPS on port `8443`. Accept the browser certificate warning once on the phone.
 
 For quick same-machine testing without a real phone camera, click **Open Phone Page in a Tab** under Setup > Advanced (uses `BroadcastChannel` with room code `local-demo`).
+
+Both screens stay on while you practice, if the browser allows it, and say so if it does not. If the connection drops or either page reloads, the phone pairs again by itself while both pages are open.
 
 ## Mouse Mode Controls
 - **Move cursor**: aim

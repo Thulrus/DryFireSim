@@ -5,6 +5,7 @@ import { MarkerTracker } from '../core/detector.js';
 import { LensCalibrator } from '../core/lens.js';
 import { connectClient, normalizePeerId } from '../net/link.js';
 import { TriggerDetector } from './trigger.js';
+import { KeepAwake } from '../core/keep-awake.js';
 
 const $ = id => document.getElementById(id);
 
@@ -49,13 +50,17 @@ const state = {
   frameCount: 0,
   procSum: 0,
   fpsLast: performance.now(),
-  wakeLock: null,
   trigger: null,
   micEnabled: false,
   micWanted: false, // what the user last asked for; the mic takes a moment to start
   lastSendState: '',
+  code: '',          // pairing code in use
   paired: false,
+  everPaired: false, // paired with this code before, so a lost link reconnects by itself
+  dialing: false,
+  trainText: '',     // current training prompt
   locked: false,
+  refocusing: false,
   pcZeroed: false,
   pcZeroing: false,
   zeroSamples: 0,
@@ -98,13 +103,38 @@ function updateSteps() {
   $('num2').textContent = state.running && state.locked ? '✓' : '2';
   $('stepTrig').classList.toggle('done', state.micEnabled);
   $('num3').textContent = state.micEnabled ? '✓' : '3';
+  $('startCamBtn').textContent = state.running ? 'Restart Camera' : 'Start Camera';
+  $('lockBtn').disabled = !state.running || state.refocusing;
+  updateNext();
+}
+
+/** The one thing to do next: { step, hint, label, run }. No label means there is nothing to press. */
+function nextStep() {
+  if (!window.isSecureContext) return { hint: 'This page cannot use the camera because its address does not start with https://. Open the https:// address instead.' };
+  if (state.trigger?.training) return { step: 'stepTrig', hint: state.trainText, label: 'Cancel Training', run: cancelTrain };
+  if (state.dialing) return { step: 'stepPair', hint: state.everPaired ? 'Lost the PC. Reconnecting…' : 'Connecting to the PC…' };
+  if (!state.paired) return { step: 'stepPair', hint: 'Scan the QR code on the PC, or type the code shown under it.', label: 'Pair with PC', run: connect };
+  if (!state.running) return { step: 'stepCam', hint: 'Paired. Next, let the phone see the PC screen.', label: 'Start Camera', run: () => startCamera($('cameraSelect').value) };
+  if (!state.micEnabled) return { step: 'stepTrig', hint: 'Turn the mic on so your trigger click fires the shot. Or skip it and tap FIRE on the Shoot Screen.', label: 'Turn Mic On', run: () => setMic(true) };
+  if (!state.trigger.profile) return { step: 'stepTrig', hint: 'Teach it your trigger, so other sounds do not fire. It takes four dry pulls.', label: 'Train Trigger', run: startTriggerTrain };
+  if (!state.locked) return { step: 'stepCam', hint: 'Clamp the phone to the rifle and point it at the PC screen until the markers are outlined. If the picture is blurry, tap Refocus & Lock.' };
+  return { hint: state.pcZeroed ? 'Ready to shoot.' : 'Ready. Zero from the Shoot Screen.' };
+}
+
+function updateNext() {
+  const next = nextStep();
+  for (const id of ['stepPair', 'stepCam', 'stepTrig']) $(id).classList.toggle('current', next.step === id);
+  if ($('nextHint').textContent !== next.hint) $('nextHint').textContent = next.hint;
+  $('nextBtn').hidden = !next.label;
+  if (next.label) $('nextBtn').textContent = next.label;
+  $('enterShootBtn').className = next.step ? '' : 'ok';
 }
 
 function updateFireLabels() {
   $('shootFireBtn').textContent = state.pcZeroing
     ? `Capture Zero (${state.zeroSamples}/3)`
     : 'Fire / Tap Shot';
-  $('sZeroBtn').textContent = state.pcZeroing ? `Zero ${state.zeroSamples}/3` : 'Zero (3×)';
+  $('sZeroBtn').textContent = state.pcZeroing ? 'Cancel Zero' : 'Zero (3×)';
   $('sMicBtn').textContent = state.micEnabled ? 'Mic: On' : 'Mic: Off';
 }
 
@@ -159,17 +189,22 @@ function saveLensFor(label, k1) {
   try { localStorage.setItem(LENS_KEY_PREFIX + (label || 'default'), String(k1)); } catch {}
 }
 
-async function acquireWakeLock() {
-  try {
-    if ('wakeLock' in navigator && !state.wakeLock) {
-      state.wakeLock = await navigator.wakeLock.request('screen');
-      state.wakeLock.addEventListener('release', () => { state.wakeLock = null; });
-    }
-  } catch {}
-}
+const awake = new KeepAwake(status => {
+  const bad = status === 'refused' || status === 'unsupported';
+  $('awakePill').hidden = $('sAwakePill').hidden = !bad;
+  if (bad) logMsg("The browser will not keep this screen on. Turn off battery saver, or set a longer screen timeout in the phone's settings.");
+  sendHello();
+});
 
+// Android can stop the camera, microphone and link while the screen is off or another app is open.
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && (state.running || state.shootMode)) acquireWakeLock();
+  if (document.visibilityState !== 'visible') return;
+  if (state.everPaired && !state.paired) dial();
+  if (state.running && state.track?.readyState === 'ended') startCamera(state.deviceId);
+  if (state.micEnabled) {
+    if (state.trigger.stream?.getAudioTracks()[0]?.readyState === 'ended') { state.trigger.stop(); setMic(true); }
+    else state.trigger.ctx?.resume().catch(() => {});
+  }
 });
 window.addEventListener('resize', applyMediaFit);
 
@@ -180,11 +215,13 @@ function enterShootMode() {
   applyDockPos();
   applyMediaFit();
   setControlsHidden(false);
-  acquireWakeLock();
+  awake.want(true);
   try { document.documentElement.requestFullscreen?.()?.catch?.(() => {}); } catch {}
   if (!state.running) startCamera($('cameraSelect').value);
-  if (state.pcZeroed) showToast('Zeroed & ready', 'ok', 2000);
-  else showToast('Tap Zero (3×) before firing', 'warn', 3500);
+  const how = state.micEnabled ? '' : ' Mic is off, so tap FIRE to shoot.';
+  if (!state.paired) showToast('Not paired with the PC. Go to More > Setup.', 'err', 4000);
+  else if (state.pcZeroed) showToast(`Zeroed & ready.${how}`, 'ok', how ? 3500 : 2000);
+  else showToast(`Tap Zero (3×) before firing.${how}`, 'warn', 3500);
   updateFireLabels();
 }
 
@@ -215,6 +252,7 @@ function sendHello() {
       lensK1: state.lensK1,
       mic: state.micEnabled,
       trained: !!state.trigger?.profile,
+      awake: awake.status === 'on',
     },
   });
 }
@@ -229,36 +267,73 @@ function connect() {
   const code = normalizePeerId($('codeInput').value);
   if (!code) { logMsg('Enter the pairing code shown on the PC.'); return; }
   $('codeInput').value = code;
-  if (state.link) { state.link.close(); state.link = null; }
-  setStatus($('linkPill'), 'Connecting…', 'warn');
-  logMsg(`Pairing with ${code}…`);
+  // Keep the code in the address, so reloading the page pairs again.
+  history.replaceState(null, '', `?peer=${encodeURIComponent(code)}`);
+  state.code = code;
+  state.everPaired = false;
+  awake.want(true);
+  dial();
+}
 
-  state.link = connectClient(code, {
-    onState: s => {
-      state.paired = s === 'connected';
-      if (s === 'connected') {
+const DIAL_TIMEOUT_MS = 12000;
+const REDIAL_MS = 2500;
+let dialGen = 0;
+let dialTimer = null;
+
+/** Connect to state.code, replacing any link there is. */
+function dial() {
+  const gen = ++dialGen, code = state.code;
+  const current = fn => (...args) => { if (gen === dialGen) fn(...args); };
+  clearTimeout(dialTimer);
+  if (state.link) { state.link.close(); state.link = null; }
+  state.paired = false;
+  state.dialing = true;
+  setStatus($('linkPill'), state.everPaired ? 'Reconnecting…' : 'Connecting…', 'warn');
+  updateSteps();
+  dialTimer = setTimeout(() => linkLost('The PC did not answer. Check that the range page is open there and that both devices are online.'), DIAL_TIMEOUT_MS);
+
+  try {
+    state.link = connectClient(code, {
+      onConnect: current(() => {
+        clearTimeout(dialTimer);
+        state.dialing = false;
+        state.paired = true;
         setStatus($('linkPill'), `Paired: ${code}`, 'ok');
-        logMsg('Connected to PC. Start camera next.');
-      } else if (s === 'connecting') {
-        setStatus($('linkPill'), 'Connecting…', 'warn');
-      } else {
-        setStatus($('linkPill'), 'Disconnected', 'err');
-      }
-      updateSteps();
-    },
-    onConnect: () => sendHello(),
-    onDisconnect: () => {
-      state.paired = false;
-      updateSteps();
-      showToast('Disconnected from PC', 'err', 0);
-      logMsg('Connection lost. Tap Pair to reconnect.');
-    },
-    onError: err => {
-      setStatus($('linkPill'), 'Link error', 'err');
-      logMsg(`Link error: ${err?.message || err}`);
-    },
-    onMessage: msg => handlePcMessage(msg),
-  });
+        if (state.everPaired) showToast('Reconnected to the PC', 'ok', 2000);
+        else logMsg('Connected to the PC.');
+        state.everPaired = true;
+        sendHello();
+        updateSteps();
+      }),
+      onDisconnect: current(() => linkLost('Lost the PC.')),
+      onError: current(err => {
+        if (state.link?.isConnected()) return; // only the pairing service had trouble, and it is not needed now
+        linkLost(err?.type === 'peer-unavailable'
+          ? 'No PC is using that code. Check it against the one on the PC.'
+          : `Could not connect: ${err?.message || err}`);
+      }),
+      onMessage: current(msg => handlePcMessage(msg)),
+    });
+  } catch (err) {
+    linkLost(`Could not connect: ${err?.message || err}`);
+  }
+}
+
+/** The link failed or dropped. Nobody wants to unclamp the phone to tap Pair, so keep trying if it worked before. */
+function linkLost(why) {
+  clearTimeout(dialTimer);
+  state.paired = false;
+  state.dialing = state.everPaired;
+  if (state.everPaired) {
+    setStatus($('linkPill'), 'Reconnecting…', 'warn');
+    showToast('Lost the PC. Reconnecting…', 'err', 0);
+    dialTimer = setTimeout(dial, REDIAL_MS);
+  } else {
+    setStatus($('linkPill'), 'Not paired', 'err');
+    showToast(why, 'err', 5000);
+    logMsg(why);
+  }
+  updateSteps();
 }
 
 function handlePcMessage(msg) {
@@ -276,17 +351,20 @@ function handlePcMessage(msg) {
       setStatus($('sZeroPill'), `Zero ${state.zeroSamples}/3`, 'warn');
       showToast(`Zeroing ${state.zeroSamples}/3 — aim at dot & fire`, 'warn', 0);
     } else if (msg.zeroed) {
-      const sp = typeof msg.spreadMrad === 'number' ? ` ${msg.spreadMrad.toFixed(2)}m` : '';
+      const sp = typeof msg.spreadMrad === 'number' ? ` ±${msg.spreadMrad.toFixed(2)} mrad` : '';
       setStatus($('zeroPill'), `Zeroed${sp}`, 'ok');
-      setStatus($('sZeroPill'), `Zeroed${sp}`, 'ok');
-      showToast(`Zeroed${sp} — ready`, 'ok', 2500);
+      setStatus($('sZeroPill'), 'Zeroed', 'ok');
+      if (msg.saved) showToast('Using your saved zero. Zero again if the phone moved on its mount.', 'warn', 4500);
+      else showToast(`Zeroed${sp}. Ready.`, 'ok', 2500);
     } else {
       setStatus($('zeroPill'), 'Not zeroed', '');
       setStatus($('sZeroPill'), 'Not zeroed', 'warn');
+      if (msg.cancelled) showToast('Zeroing cancelled', 'warn', 2000);
     }
+    updateNext();
   } else if (msg.type === 'course') {
-    $('sStartBtn').disabled = !msg.available;
-    $('sStartBtn').textContent = msg.active ? 'Stop' : 'Start';
+    $('sStartBtn').hidden = !msg.available;
+    $('sStartBtn').textContent = msg.active ? 'Stop Stage' : 'Start Stage';
   } else if (msg.type === 'sound') {
     // The PC is about to make a noise: do not hear it as a trigger click.
     const at = performance.now() + msg.inMs;
@@ -363,11 +441,11 @@ async function startCamera(deviceId = '') {
     await listCameras();
     setupCameraControls();
     await lockFocusExposure();
-    acquireWakeLock();
+    awake.want(true);
     state.running = true;
     applyMediaFit();
     setStatus($('camPill'), `${video.videoWidth}×${video.videoHeight}`, 'ok');
-    logMsg('Camera on. Tap Lock Focus once the picture is sharp.');
+    logMsg('Camera on. If the picture is blurry, tap Refocus & Lock.');
     sendHello();
     updateSteps();
     scheduleNextFrame(gen);
@@ -404,6 +482,30 @@ function setupCameraControls() {
   $('lockInfo').textContent = focusModes.length
     ? `Focus modes: ${focusModes.join(', ')}`
     : 'Manual focus lock not exposed by this browser.';
+}
+
+/** Let the camera adjust to what it sees now, then hold focus and exposure there. */
+async function refocusAndLock() {
+  const track = state.track;
+  if (!track?.applyConstraints) return;
+  const caps = track.getCapabilities?.() || {};
+  const auto = {};
+  for (const mode of ['focusMode', 'exposureMode', 'whiteBalanceMode']) {
+    if (caps[mode]?.includes('continuous')) auto[mode] = 'continuous';
+  }
+  state.refocusing = true;
+  updateSteps();
+  if (Object.keys(auto).length) {
+    logMsg('Focusing. Hold the phone still, pointed at the PC screen.');
+    try { await track.applyConstraints({ advanced: [auto] }); } catch {}
+    await new Promise(r => setTimeout(r, 1800));
+  }
+  const same = track === state.track; // false if the camera was restarted meanwhile
+  if (same) await lockFocusExposure();
+  state.refocusing = false;
+  updateSteps();
+  if (!same) return;
+  if (state.pcZeroed) logMsg('Focus changed, so zero the rifle again.');
 }
 
 async function lockFocusExposure() {
@@ -489,7 +591,12 @@ function initTrigger() {
       if (info.reason === 'reset') {
         micMsg('Ignored a trigger reset or other sound from training.');
       } else if (info.reason === 'mismatch') {
-        micMsg(`Ignored a different sound (${(info.match * 100).toFixed(0)}% match, needs ${(info.minMatch * 100).toFixed(0)}%).`);
+        const got = (info.match * 100).toFixed(0), need = (info.minMatch * 100).toFixed(0);
+        micMsg(`Ignored a different sound (${got}% match, needs ${need}%).`);
+        // Otherwise a missed trigger pull looks like nothing happened at all.
+        setStatus($('sMicPill'), `Ignored: ${got}% of ${need}%`, 'warn');
+        clearTimeout(state.micPillTimer);
+        state.micPillTimer = setTimeout(setMicUi, 2500);
       }
     },
     onLevel: (peak, thresh) => {
@@ -507,9 +614,12 @@ function initTrigger() {
         failed: 'Training failed: the pulls sounded too different. Move the phone closer or to a quieter place and try again.',
       }[phase];
       micMsg(text);
+      state.trainText = text;
+      state.link?.send({ type: 'train', phase, text });
+      updateNext();
       if (state.shootMode) showToast(text, phase === 'done' ? 'ok' : phase === 'failed' ? 'err' : 'warn', phase === 'done' || phase === 'failed' ? 3500 : 0);
       if (phase === 'done') {
-        $('trainBtn').textContent = 'Retrain Click';
+        $('trainBtn').textContent = 'Retrain Trigger';
         setMicUi();
         sendHello();
       }
@@ -519,7 +629,7 @@ function initTrigger() {
   $('sensVal').textContent = `${state.trigger.sensitivity.toFixed(1)}×`;
   $('matchSlider').value = state.trigger.minMatch;
   $('matchVal').textContent = `${Math.round(state.trigger.minMatch * 100)}%`;
-  if (state.trigger.profile) $('trainBtn').textContent = 'Retrain Click';
+  if (state.trigger.profile) $('trainBtn').textContent = 'Retrain Trigger';
 }
 
 function setMicUi(error = false) {
@@ -568,8 +678,18 @@ const toggleMic = () => setMic(!state.micWanted);
 
 async function startTriggerTrain() {
   if (!state.micEnabled) await setMic(true);
-  if (!state.micEnabled) return;
+  if (!state.micEnabled) {
+    state.link?.send({ type: 'train', phase: 'failed', text: 'The phone could not turn its microphone on. Look at the phone for the reason.' });
+    return;
+  }
   state.trigger.startTraining();
+}
+
+function cancelTrain() {
+  state.trigger.cancelTraining();
+  state.link?.send({ type: 'train', phase: 'cancelled' });
+  micMsg('Training cancelled.');
+  updateNext();
 }
 
 function sendTapShot() {
@@ -674,7 +794,8 @@ $('resSelect').addEventListener('change', e => {
   try { localStorage.setItem(RES_KEY, String(state.maxW)); } catch {}
   if (state.running) startCamera(state.deviceId);
 });
-$('lockBtn').addEventListener('click', lockFocusExposure);
+$('lockBtn').addEventListener('click', refocusAndLock);
+$('nextBtn').addEventListener('click', () => nextStep().run?.());
 $('zoomSlider').addEventListener('input', async e => {
   const z = parseFloat(e.target.value);
   $('zoomVal').textContent = `${z.toFixed(1)}×`;
@@ -689,7 +810,7 @@ $('sMicBtn').addEventListener('click', toggleMic);
 $('trainBtn').addEventListener('click', startTriggerTrain);
 $('clearTrigBtn').addEventListener('click', () => {
   state.trigger.clearProfile();
-  $('trainBtn').textContent = 'Train Click (4×)';
+  $('trainBtn').textContent = 'Train Trigger (4×)';
   setMicUi();
   micMsg('Trained click forgotten. Any sharp click will fire.');
   sendHello();
@@ -712,7 +833,7 @@ $('sDimBtn').addEventListener('click', togglePowerSave);
 $('shootFireBtn').addEventListener('click', sendTapShot);
 $('sZeroBtn').addEventListener('click', () => {
   if (!state.link?.isConnected()) { showToast('Pair with PC first', 'err', 2200); return; }
-  state.link.send({ type: 'cmd', cmd: 'zero-start' });
+  state.link.send({ type: 'cmd', cmd: state.pcZeroing ? 'zero-cancel' : 'zero-start' });
 });
 $('sStartBtn').addEventListener('click', () => state.link?.send({ type: 'cmd', cmd: 'stage-toggle' }));
 $('sDockBtn').addEventListener('click', () => {
@@ -746,6 +867,8 @@ $('shootViewSlot').addEventListener('click', () => {
   if (state.controlsHidden) setControlsHidden(false);
 });
 
+initTrigger();
+
 // Auto-connect if launched via QR code
 const params = new URLSearchParams(location.search);
 const peerParam = params.get('peer');
@@ -754,7 +877,6 @@ if (peerParam) {
   connect();
 }
 
-initTrigger();
 updateLensUi();
 updateSteps();
 updateFireLabels();

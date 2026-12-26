@@ -8,11 +8,13 @@ import { RangeScene } from './scene.js';
 import { RangeAudio } from './sound.js';
 import { angularBox, hitTestTarget, scoreHit, STAGES, USPSA_OUTLINE, USPSA_ZONES } from './targets.js';
 import { Course } from './course.js';
+import { KeepAwake } from '../core/keep-awake.js';
 
 const $ = id => document.getElementById(id);
 const SETTINGS_KEY = 'dryfiresim.settings.v1';
 const ZERO_KEY = 'dryfiresim.zero.v1';
 const BEST_KEY = 'dryfiresim.best.v1';
+const ROOM_KEY = 'dryfiresim.room.v1'; // for this tab only, so a reload keeps the phone paired
 const WALK_BACK_MS = 5000; // extra time to get from the PC back to the rifle
 
 const rangeCanvas = $('rangeCanvas');
@@ -26,6 +28,12 @@ const wobbleCtx = $('wobbleCanvas').getContext('2d');
 const scene = new RangeScene(rangeCanvas);
 const audio = new RangeAudio();
 const clock = new ClockSync();
+// Shooting a rifle never touches the mouse or keyboard, so without this the monitor would go to sleep.
+const awake = new KeepAwake(status => {
+  $('awakeNote').textContent = status === 'refused' || status === 'unsupported'
+    ? "This browser will not keep the screen on. Turn off sleep in the computer's display settings while you practice."
+    : '';
+});
 
 const state = {
   mode: 'mouse', // 'mouse' | 'phone'
@@ -69,7 +77,10 @@ const state = {
   lastPose: null,
   poses: [], // last second of poses, so zeroing can use the one from just before the click
   setupStep: -1,
+  training: false, // the phone is learning the trigger sound
+  skipTrigger: false, // user chose to shoot without training the trigger sound
   zero: null,
+  zeroSaved: false, // zero came from an earlier visit, so the phone may have moved since
   zeroing: false,
   zeroSamples: [],
   aimHistory: [], // [{t, x, y, cant}]
@@ -99,7 +110,7 @@ function loadSaved() {
   } catch {}
   try {
     const z = JSON.parse(localStorage.getItem(ZERO_KEY) || 'null');
-    if (z && Array.isArray(z.p)) { state.zero = z; state.settings.screenOk = true; }
+    if (z && Array.isArray(z.p)) { state.zero = z; state.zeroSaved = true; state.settings.screenOk = true; }
   } catch {}
 }
 
@@ -265,11 +276,13 @@ function switchTab(name) {
 function updateSetupChecklist() {
   const hasLock = !!(state.lastPose && performance.now() - state.lastPose.t < 1500);
   const s = state.settings;
+  const mic = state.phoneConnected && state.phoneInfo?.mic, trained = mic && state.phoneInfo.trained;
   const steps = [
     ['stepScreen', s.screenOk, 'chkScreenVal', `${(s.viewDistMm / 304.8).toFixed(1)} ft`],
     ['stepPair', state.phoneConnected, 'chkPairVal', 'connected'],
     ['stepLock', hasLock, 'chkLockVal', `${state.lastPose?.n}/8 markers`],
-    ['stepZero', !!state.zero, 'chkZeroVal', state.zero ? `±${unitsToMrad(state.zero.spreadUnits).toFixed(2)} mrad` : ''],
+    ['stepTrigger', trained || state.skipTrigger, 'chkTriggerVal', trained ? 'trained' : mic ? 'mic on, not trained' : 'tap FIRE'],
+    ['stepZero', !!state.zero, 'chkZeroVal', !state.zero ? '' : state.zeroSaved ? 'from last time' : `±${unitsToMrad(state.zero.spreadUnits).toFixed(2)} mrad`],
   ];
   let current = steps.findIndex(([, done]) => !done);
   if (current < 0) current = steps.length;
@@ -285,12 +298,16 @@ function updateSetupChecklist() {
     steps.forEach(([id], i) => { $(id).open = i === current; });
     state.setupStep = current;
   }
+  $('trainStepBtn').disabled = !state.phoneConnected;
+  $('zeroStartBtn').textContent = state.zeroing ? 'Cancel Zero' : state.zero ? 'Zero Again (3×)' : 'Start Zero (3×)';
+  $('widthWarn').textContent = window.outerWidth < screen.width * 0.95
+    ? 'This window is narrower than the screen, so targets will be the wrong size. Go fullscreen.' : '';
   const ready = current === steps.length;
   $('shootModeBtn').disabled = !ready;
   $('shootModeBtn').textContent = ready ? 'Hide Panel & Shoot' : 'Finish setup to shoot';
 }
 
-function sendZeroState() {
+function sendZeroState(extra = {}) {
   updateSetupChecklist();
   if (!state.link?.isConnected()) return;
   state.link.send({
@@ -299,6 +316,8 @@ function sendZeroState() {
     zeroing: state.zeroing,
     samples: state.zeroSamples.length,
     spreadMrad: state.zero ? unitsToMrad(state.zero.spreadUnits) : null,
+    saved: !!state.zero && state.zeroSaved,
+    ...extra,
   });
 }
 
@@ -338,10 +357,13 @@ function updateQrForRoom(roomId) {
   });
 }
 
-function startHost(requestedId = null) {
+const savedRoom = () => { try { return sessionStorage.getItem(ROOM_KEY); } catch { return null; } };
+
+function startHost(requestedId = null, retried = false) {
   if (state.link) { state.link.close(); state.link = null; }
   state.phoneConnected = false;
   const roomId = requestedId || randomRoomCode();
+  if (!roomId.startsWith('local-')) { try { sessionStorage.setItem(ROOM_KEY, roomId); } catch {} }
   // Always render the room code & QR code immediately, even if PeerJS fails to initialize.
   updateQrForRoom(roomId);
   try {
@@ -367,12 +389,20 @@ function startHost(requestedId = null) {
       onConnect: () => sendLayoutToPhone(),
       onDisconnect: () => {
         state.phoneConnected = false;
+        state.phoneInfo = null;
+        state.training = false;
         state.lastPose = null;
         state.setupStep = -1;
-        $('phoneInfo').textContent = 'Phone disconnected. Reopen the phone page or scan again.';
+        $('phoneInfo').textContent = 'Phone disconnected. It reconnects by itself while its page is open. Otherwise, scan again.';
         updateSetupChecklist();
       },
       onError: err => {
+        if (err?.type === 'unavailable-id' && !state.link?.isConnected()) {
+          // Just after a reload the pairing service can still hold the old code. Otherwise another tab has it.
+          const taken = state.link;
+          setTimeout(() => { if (state.link === taken) startHost(retried ? null : roomId, true); }, retried ? 0 : 2500);
+          return;
+        }
         $('phoneInfo').textContent = `Link error: ${err?.message || err}`;
       },
       onMessage: msg => handlePhoneMessage(msg),
@@ -390,7 +420,19 @@ function handlePhoneMessage(msg) {
   }
   if (msg.type === 'hello') {
     state.phoneInfo = msg.info;
-    $('phoneInfo').textContent = `${msg.info.cameraLabel || 'Camera not started'} · mic ${msg.info.mic ? 'on' : 'off'}${msg.info.trained ? ', trained' : ''}`;
+    $('phoneInfo').textContent = `${msg.info.cameraLabel || 'Camera not started'} · mic ${msg.info.mic ? 'on' : 'off'}${msg.info.trained ? ', trained' : ''}${msg.info.awake === false ? ' · phone screen may sleep' : ''}`;
+    if (state.zeroing) showZeroPrompt();
+    updateSetupChecklist();
+    return;
+  }
+  if (msg.type === 'train') {
+    state.training = !['done', 'failed', 'cancelled'].includes(msg.phase);
+    if (state.zeroing) return;
+    clearTimeout(bannerTimer);
+    if (msg.phase === 'cancelled') { hideBanner(); return; }
+    $('zeroBanner').style.display = 'block';
+    $('zeroBanner').textContent = msg.text;
+    if (msg.phase === 'done' || msg.phase === 'failed') bannerTimer = setTimeout(() => { if (!state.zeroing) hideBanner(); }, 7000);
     return;
   }
   if (msg.type === 'lens') {
@@ -406,6 +448,10 @@ function handlePhoneMessage(msg) {
   }
   if (msg.type === 'cmd' && msg.cmd === 'zero-start') {
     startZero();
+    return;
+  }
+  if (msg.type === 'cmd' && msg.cmd === 'zero-cancel') {
+    cancelZero();
     return;
   }
   if (msg.type === 'cmd' && msg.cmd === 'stage-toggle') {
@@ -484,17 +530,33 @@ function setMode(mode) {
   }
   state.wantPhone = false;
   state.mode = mode;
+  awake.want(mode === 'phone');
   document.body.classList.toggle('phone-mode', mode === 'phone');
   $('modePill').textContent = mode === 'phone' ? 'Phone Mode' : 'Mouse Mode';
   if (state.course?.active) stopCourse();
   updateCourseUi();
   $('modeToggleBtn').textContent = mode === 'phone' ? 'Switch to Mouse Mode' : 'Switch to Phone Mode';
   if (mode === 'phone' && !state.zero && !state.zeroing) {
-    sendNotice(NOT_ZEROED);
+    if (state.lastPose) sendNotice(NOT_ZEROED); // before that, the setup steps say what to do
   } else if (mode === 'mouse') {
     if (state.zeroing) { state.zeroing = false; sendZeroState(); }
     hideBanner();
   }
+}
+
+function showZeroPrompt() {
+  const how = state.phoneInfo?.mic ? 'dry fire' : 'tap FIRE on the phone (its mic is off)';
+  $('zeroBanner').style.display = 'block';
+  $('zeroBanner').textContent = `Zeroing: aim at the center dot and ${how}. ${state.zeroSamples.length} of 3 done.`;
+}
+
+/** Stop zeroing and keep whatever zero there was before. */
+function cancelZero() {
+  if (!state.zeroing) return;
+  state.zeroing = false;
+  state.zeroSamples = [];
+  hideBanner();
+  sendZeroState({ cancelled: true });
 }
 
 function startZero() {
@@ -510,8 +572,7 @@ function startZero() {
   setCall(null);
   state.zeroSamples = [];
   document.body.classList.remove('drawer-open'); // the panel covers three of the eight markers
-  $('zeroBanner').style.display = 'block';
-  $('zeroBanner').textContent = 'Zeroing: aim at the center dot and fire 3 dry clicks (or tap/Space): 0/3';
+  showZeroPrompt();
   sendZeroState();
 }
 
@@ -523,7 +584,7 @@ function captureZeroSample(tShot = performance.now()) {
   audio.playShotAck();
   const n = state.zeroSamples.length;
   if (n < 3) {
-    $('zeroBanner').textContent = `Zeroing: aim at the center dot and fire dry click — ${n}/3`;
+    showZeroPrompt();
     sendZeroState();
     return;
   }
@@ -537,11 +598,13 @@ function captureZeroSample(tShot = performance.now()) {
   state.zero.camW = state.lastPose.w || 0;
   state.zero.camH = state.lastPose.h || 0;
   saveZero();
+  state.zeroSaved = false;
   state.zeroing = false;
   hideBanner();
   const spreadMrad = unitsToMrad(state.zero.spreadUnits);
   $('zeroSpread').textContent = `${spreadMrad.toFixed(2)} mrad`;
   setMode('phone');
+  setCall('hit', 'ZEROED', `within ${spreadMrad.toFixed(2)} mrad, ready to shoot`);
   sendZeroState();
 }
 
@@ -576,10 +639,11 @@ function updateTargetLine(now) {
     const fresh = state.lastPose && now - state.lastPose.t < 1500;
     aim = state.currentAim;
     problem = true;
-    if (!state.phoneConnected) text = 'Phone not connected';
+    if (!state.phoneConnected) text = 'Phone not connected: check its screen';
     else if (!fresh) text = 'Tracking lost: point the phone at the screen';
     else if (state.zeroing) text = `Zeroing: ${state.zeroSamples.length} of 3`;
-    else if (!state.zero) text = 'Not zeroed';
+    else if (state.training) text = 'Learning your trigger';
+    else if (!state.zero) text = 'Not zeroed: press Zero on the phone';
     else problem = false;
   }
   if (!problem) {
@@ -1377,6 +1441,11 @@ function wireEvents() {
   $('showAim').addEventListener('change', e => { state.settings.showAim = e.target.checked; saveSettings(); });
 
   $('newCodeBtn').addEventListener('click', () => startHost());
+  $('trainStepBtn').addEventListener('click', () => {
+    state.skipTrigger = false;
+    state.link?.send({ type: 'cmd', cmd: 'train-trigger' });
+  });
+  $('skipTriggerBtn').addEventListener('click', () => { state.skipTrigger = true; updateSetupChecklist(); });
   $('shootModeBtn')?.addEventListener('click', () => {
     document.body.classList.remove('drawer-open');
     if (state.phoneConnected) setMode('phone');
@@ -1386,7 +1455,7 @@ function wireEvents() {
     startHost(localId);
     window.open(`./phone.html?peer=${localId}`, '_blank');
   });
-  $('zeroStartBtn').addEventListener('click', startZero);
+  $('zeroStartBtn').addEventListener('click', () => (state.zeroing ? cancelZero() : startZero()));
   $('zeroClearBtn').addEventListener('click', () => {
     state.zero = null;
     state.zeroing = false;
@@ -1398,7 +1467,6 @@ function wireEvents() {
     if (state.mode === 'phone') sendNotice(NOT_ZEROED);
   });
   $('remoteLensBtn').addEventListener('click', () => state.link?.send({ type: 'cmd', cmd: 'lens-start' }));
-  $('remoteTrainBtn').addEventListener('click', () => state.link?.send({ type: 'cmd', cmd: 'train-trigger' }));
 
   // Ballistics
   const LOAD_GROUPS = { rifle: 'Rifle', magnum: 'Magnum', rimfire: 'Rimfire', pistol: 'Pistol' };
@@ -1451,6 +1519,8 @@ function wireEvents() {
       e.preventDefault();
       if (state.zeroing) captureZeroSample();
       else fireShot(performance.now(), 'key');
+    } else if (e.code === 'Escape') {
+      cancelZero();
     } else if (e.code === 'Tab') {
       e.preventDefault();
       document.body.classList.toggle('drawer-open');
@@ -1474,7 +1544,7 @@ wireEvents();
 syncInputsFromSettings();
 resize();
 selectStage(state.settings.stageId);
-startHost();
+startHost(savedRoom());
 updateSetupChecklist();
 setInterval(updateSetupChecklist, 1000);
 requestAnimationFrame(loop);

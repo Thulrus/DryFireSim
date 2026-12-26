@@ -34,7 +34,7 @@ owner's machine after changing `trigger.js`.
 
 - `js/core/`: `markers.js` (eight coded markers), `detector.js` (`MarkerTracker`), `homography.js`, `lens.js`
   (one-parameter distortion), `aim.js` (`makeZero`, `solveAim`, `aimAtBreak`), `ballistics.js` (G1/G7 solver),
-  `drag.js` (tables from py-ballisticcalc 3.1.1).
+  `drag.js` (tables from py-ballisticcalc 3.1.1), `keep-awake.js` (screen wake lock, used by both pages).
 - `js/net/link.js`: WebRTC pairing through PeerJS, clock sync, and a BroadcastChannel link for `local-` codes.
 - `js/phone/app.js`: phone UI. `js/phone/trigger.js`: `TriggerDetector`, the microphone click detector.
   `js/phone/mic-worklet.js`: captures audio off the main thread, so camera tracking cannot cause gaps.
@@ -53,6 +53,12 @@ owner's machine after changing `trigger.js`.
 - **No berm may hide a target**; `test/terrain.test.js` checks this.
 - **Shooting text is sized from viewing distance** (`--read-px`), and everything on screen stays inside the
   marker safe rectangle (`--safe-*`). The open panel covers three markers, so zeroing and timed stages close it.
+- **Both screens must stay on.** Use `KeepAwake`, not the wake lock directly: it asks again after the page was hidden or the
+  lock was lost, and both pages show a warning if the browser refuses. The PC holds it in Phone Mode, as a rifle never touches the mouse.
+- **The phone shows one next step.** `nextStep()` in the phone's `app.js` decides the hint and the blue button. The PC's
+  checklist has five steps, including the trigger sound, so nobody is told to dry fire while the mic is off.
+- **A lost link repairs itself.** The phone redials once it has paired, and the PC keeps its code across reloads (per tab).
+- **A zero from an earlier visit is labelled** ("from last time"), because the phone may have moved on its mount.
 - **The PC announces each sound it plays** (`sound` message) so the phone's microphone ignores it. New sounds must
   call `onPlay`.
 - **Stages are data** in `targets.js`; the comment at its top lists the options. `test/stages.test.js` checks that
@@ -102,5 +108,7 @@ room, safe backstop behind the monitor.
 
 0. For the printed props, follow `stand-in/STATUS.md`. A stronger trigger return spring was designed on 2026-12-25; once it is
    fitted, the reset may sound different from the one in `test/stand-in-pulls.wav`, so train and test again.
-1. Try the click detector live on the printed trigger and on real rifles, including bolt cycling, and adjust the defaults in `trigger.js`.
-2. Continue with anything left in `PLAN.md`, such as ignoring clicks while the rifle is moving fast.
+1. Try the December 2026 setup changes on the real phone: whether the screen stays on, reconnecting after the phone was locked,
+   and whether **Refocus & Lock** really refocuses. They were only tested in a desktop browser with a simulated camera.
+2. Try the click detector live on the printed trigger and on real rifles, including bolt cycling, and adjust the defaults in `trigger.js`.
+3. Continue with anything left in `PLAN.md`, such as ignoring clicks while the rifle is moving fast.
