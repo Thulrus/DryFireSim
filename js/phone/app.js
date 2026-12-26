@@ -59,6 +59,10 @@ const state = {
   everPaired: false, // paired with this code before, so a lost link reconnects by itself
   dialing: false,
   trainText: '',     // current training prompt
+  trainPhase: '',
+  trainN: 0,         // pulls recorded so far
+  trainTarget: 4,
+  safe: false,       // set by the Armed/Safe switch: nothing may fire
   locked: false,
   refocusing: false,
   pcZeroed: false,
@@ -111,7 +115,7 @@ function updateSteps() {
 /** The one thing to do next: { step, hint, label, run }. No label means there is nothing to press. */
 function nextStep() {
   if (!window.isSecureContext) return { hint: 'This page cannot use the camera because its address does not start with https://. Open the https:// address instead.' };
-  if (state.trigger?.training) return { step: 'stepTrig', hint: state.trainText, label: 'Cancel Training', run: cancelTrain };
+  if (state.trigger?.training) return { step: 'stepTrig', hint: state.trainText, label: listenLabel(), run: listenForPull, busy: hearing() };
   if (state.dialing) return { step: 'stepPair', hint: state.everPaired ? 'Lost the PC. Reconnecting…' : 'Connecting to the PC…' };
   if (!state.paired) return { step: 'stepPair', hint: 'Scan the QR code on the PC, or type the code shown under it.', label: 'Pair with PC', run: connect };
   if (!state.running) return { step: 'stepCam', hint: 'Paired. Next, let the phone see the PC screen.', label: 'Start Camera', run: () => startCamera($('cameraSelect').value) };
@@ -127,12 +131,20 @@ function updateNext() {
   if ($('nextHint').textContent !== next.hint) $('nextHint').textContent = next.hint;
   $('nextBtn').hidden = !next.label;
   if (next.label) $('nextBtn').textContent = next.label;
+  $('nextBtn').disabled = !!next.busy;
   $('enterShootBtn').className = next.step ? '' : 'ok';
 }
 
 function updateFireLabels() {
-  $('shootFireBtn').textContent = state.pcZeroing
-    ? `Capture Zero (${state.zeroSamples}/3)`
+  const training = !!state.trigger?.training;
+  document.body.classList.toggle('training', training);
+  const undoable = training && !hearing() && state.trainN > 0;
+  $('trainUndoBtn').disabled = $('sTrainUndoBtn').disabled = !undoable;
+  $('shootFireBtn').disabled = training ? hearing() : state.safe;
+  $('shootFireBtn').className = training ? 'primary' : 'danger';
+  $('shootFireBtn').textContent = training ? listenLabel()
+    : state.safe ? 'Shots off'
+    : state.pcZeroing ? `Capture Zero (${state.zeroSamples}/3)`
     : 'Fire / Tap Shot';
   $('sZeroBtn').textContent = state.pcZeroing ? 'Cancel Zero' : 'Zero (3×)';
   $('sMicBtn').textContent = state.micEnabled ? 'Mic: On' : 'Mic: Off';
@@ -253,6 +265,7 @@ function sendHello() {
       mic: state.micEnabled,
       trained: !!state.trigger?.profile,
       awake: awake.status === 'on',
+      safe: state.safe,
     },
   });
 }
@@ -365,6 +378,9 @@ function handlePcMessage(msg) {
   } else if (msg.type === 'course') {
     $('sStartBtn').hidden = !msg.available;
     $('sStartBtn').textContent = msg.active ? 'Stop Stage' : 'Start Stage';
+  } else if (msg.type === 'aim-style') {
+    $('sAimBtn').disabled = false;
+    $('sAimBtn').textContent = `Aim: ${msg.name}`;
   } else if (msg.type === 'sound') {
     // The PC is about to make a noise: do not hear it as a trigger click.
     const at = performance.now() + msg.inMs;
@@ -379,7 +395,9 @@ function handlePcMessage(msg) {
     if (msg.cmd === 'lens-start') startLensCal();
     else if (msg.cmd === 'lens-stop') stopLensCal();
     else if (msg.cmd === 'lens-clear') clearLensCal();
-    else if (msg.cmd === 'train-trigger') startTriggerTrain();
+    else if (msg.cmd === 'train-trigger') { if (!state.trigger.training) startTriggerTrain(); }
+    else if (msg.cmd === 'train-listen') listenForPull();
+    else if (msg.cmd === 'train-cancel') cancelTrain();
   }
 }
 
@@ -579,6 +597,11 @@ function initTrigger() {
   state.trigger = new TriggerDetector({
     onClick: ev => {
       if (!state.micEnabled) return;
+      if (state.safe) {
+        micMsg('Click heard, but the switch is on Safe.');
+        if (state.shootMode) showToast('Safe: click ignored', 'ok', 1200);
+        return;
+      }
       if (!state.link?.isConnected()) {
         micMsg('Click heard, but the PC is not paired.');
       } else {
@@ -607,17 +630,22 @@ function initTrigger() {
     },
     onTrainProgress: ({ phase, n, target }) => {
       const text = {
-        pull: `Pull the trigger and hold it back. ${n} of ${target} done.`,
-        release: `Heard pull ${n} of ${target}. Now let the trigger go and reset it, then wait.`,
-        again: 'Those pulls did not all sound alike. Pull once more and hold it back.',
+        ready: `Get set, press Listen, then pull the trigger. ${n} of ${target} done.`,
+        wait: 'Wait…',
+        listen: 'Listening. Pull the trigger now.',
+        got: `Got pull ${n} of ${target}. Reset the trigger, then press Listen before the next pull.`,
+        unheard: 'No click heard. Move the phone closer to the trigger, then press Listen and try again.',
+        again: 'Those pulls did not all sound alike. Press Listen and pull once more.',
         done: 'Trained. Only sounds like your trigger will fire.',
         failed: 'Training failed: the pulls sounded too different. Move the phone closer or to a quieter place and try again.',
       }[phase];
       micMsg(text);
-      state.trainText = text;
-      state.link?.send({ type: 'train', phase, text });
+      Object.assign(state, { trainText: text, trainPhase: phase, trainN: n, trainTarget: target });
+      state.link?.send({ type: 'train', phase, text, n });
+      if (phase === 'got' || phase === 'again' || phase === 'done') triggerFlash();
+      updateFireLabels();
       updateNext();
-      if (state.shootMode) showToast(text, phase === 'done' ? 'ok' : phase === 'failed' ? 'err' : 'warn', phase === 'done' || phase === 'failed' ? 3500 : 0);
+      if (state.shootMode) showToast(text, phase === 'done' || phase === 'got' || phase === 'listen' ? 'ok' : phase === 'failed' ? 'err' : 'warn', phase === 'done' || phase === 'failed' ? 3500 : 0);
       if (phase === 'done') {
         $('trainBtn').textContent = 'Retrain Trigger';
         setMicUi();
@@ -647,6 +675,7 @@ function setMicUi(error = false) {
 async function setMic(want) {
   state.micWanted = want;
   if (!want) {
+    cancelTrain();
     state.trigger.stop();
     state.micEnabled = false;
     setMicUi();
@@ -685,14 +714,38 @@ async function startTriggerTrain() {
   state.trigger.startTraining();
 }
 
+/** Waiting for a pull right now, so there is nothing to press. */
+const hearing = () => state.trainPhase === 'wait' || state.trainPhase === 'listen';
+const listenLabel = () => (hearing() ? 'Listening…' : `Listen for Pull ${state.trainN + 1}`);
+const listenForPull = () => state.trigger.listenForPull();
+const undoPull = () => state.trigger.undoPull();
+
+/** Stop shots at the source. The PC is told too, so its own Fire button and Space key obey the switch. */
+function setSafe(safe) {
+  state.safe = safe;
+  const btn = $('sSafeBtn');
+  btn.className = safe ? 'safe' : 'armed';
+  btn.setAttribute('aria-pressed', String(safe));
+  btn.querySelector('strong').textContent = safe ? 'Safe' : 'Armed';
+  btn.querySelector('span').textContent = safe ? 'tap to arm' : 'tap for safe';
+  $('safePill').hidden = $('sSafePill').hidden = !safe;
+  showToast(safe ? 'Safe: nothing will fire' : 'Armed: shots are on', safe ? 'ok' : 'warn', 1800);
+  updateFireLabels();
+  sendHello();
+}
+
 function cancelTrain() {
+  if (!state.trigger.training) return;
   state.trigger.cancelTraining();
+  $('shootToast').classList.remove('show');
+  updateFireLabels();
   state.link?.send({ type: 'train', phase: 'cancelled' });
   micMsg('Training cancelled.');
   updateNext();
 }
 
 function sendTapShot() {
+  if (state.safe) return;
   if (!state.link?.isConnected()) {
     logMsg('Pair with the PC first.');
     showToast('Pair with PC first', 'err', 2200);
@@ -830,9 +883,14 @@ $('matchSlider').addEventListener('input', e => {
 $('enterShootBtn').addEventListener('click', enterShootMode);
 $('exitShootBtn').addEventListener('click', exitShootMode);
 $('sDimBtn').addEventListener('click', togglePowerSave);
-$('shootFireBtn').addEventListener('click', sendTapShot);
+$('shootFireBtn').addEventListener('click', () => (state.trigger.training ? listenForPull() : sendTapShot()));
+$('sSafeBtn').addEventListener('click', () => setSafe(!state.safe));
+for (const id of ['trainUndoBtn', 'sTrainUndoBtn']) $(id).addEventListener('click', undoPull);
+for (const id of ['trainCancelBtn', 'sTrainCancelBtn']) $(id).addEventListener('click', cancelTrain);
+$('sAimBtn').addEventListener('click', () => state.link?.send({ type: 'cmd', cmd: 'aim-next' }));
 $('sZeroBtn').addEventListener('click', () => {
   if (!state.link?.isConnected()) { showToast('Pair with PC first', 'err', 2200); return; }
+  if (state.safe && !state.pcZeroing) { showToast('Zeroing needs shots. Tap Safe to arm first.', 'warn', 3000); return; }
   state.link.send({ type: 'cmd', cmd: state.pcZeroing ? 'zero-cancel' : 'zero-start' });
 });
 $('sStartBtn').addEventListener('click', () => state.link?.send({ type: 'cmd', cmd: 'stage-toggle' }));

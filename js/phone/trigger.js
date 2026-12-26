@@ -1,7 +1,7 @@
 // On-device acoustic dry-fire trigger click detector.
 // Processes microphone audio locally and emits click timestamps only; audio never leaves the device.
 
-const STORAGE_KEY = 'dryfiresim.triggerProfile.v3'; // v3: separate examples of clicks and of sounds to ignore
+const STORAGE_KEY = 'dryfiresim.triggerProfile.v3'; // v3: examples of clicks, and in older profiles of sounds to ignore
 const SETTINGS_KEY = 'dryfiresim.triggerSettings.v3';
 
 // Band edges in DFT bins for a 256-sample window: about 190 Hz to 24 kHz at 48 kHz.
@@ -12,9 +12,8 @@ const ENV_STEPS = 30; // loudness per millisecond, from 5 ms before the strike t
 const ENV_SLIDE = 3;  // milliseconds two envelopes may be shifted to line up
 
 // Training, in milliseconds
-const TRAIN_SETTLE = 700;      // skip the tap on the Train button
-const TRAIN_QUIET = 1000;      // silence after a reset that means the pull is over
-const TRAIN_NO_RESET = 2500;   // give up waiting for a reset, as some triggers make no sound
+const TRAIN_SETTLE = 600;      // after Listen is pressed, skip the tap itself
+const TRAIN_TIMEOUT = 8000;    // stop listening if no pull comes
 const TRAIN_MAX_PULLS = 8;     // stop asking if the pulls never agree
 const SAME_SOUND = 0.8;        // two recordings of one sound match at least this well
 
@@ -144,14 +143,31 @@ export class TriggerDetector {
   }
 
   /**
-   * Learn the trigger one pull at a time. In each pull the first click is the strike; anything heard until it goes
-   * quiet (trigger reset, bolt) is learned as a sound to ignore.
-   * onTrainProgress gets { phase, n, target }, where phase is 'pull', 'release', 'again', 'done' or 'failed'.
+   * Learn the trigger one pull at a time. Nothing is recorded until listenForPull(), and then only the first click,
+   * so the user can reset the trigger or make any other noise between pulls.
+   * onTrainProgress gets { phase, n, target }, where n pulls are recorded and phase is one of:
+   * 'ready' (waiting for listenForPull), 'wait' (skipping the button tap), 'listen', 'got', 'unheard', 'again',
+   * 'done' or 'failed'.
    */
   startTraining(target = 4) {
     this.training = true;
-    this.train = { target, phase: 'settle', since: null, pulls: [] };
-    this.reportTraining('pull');
+    this.train = { target, listenAt: null, open: false, pulls: [] };
+    this.reportTraining('ready');
+  }
+
+  /** Record the next click as a trigger pull. */
+  listenForPull() {
+    if (!this.training || this.train.listenAt !== null) return;
+    this.train.listenAt = performance.now() + TRAIN_SETTLE;
+    this.train.open = false;
+    this.reportTraining('wait');
+  }
+
+  /** Forget the last recorded pull, for when it was some other sound. */
+  undoPull() {
+    if (!this.training || this.train.listenAt !== null || !this.train.pulls.length) return;
+    this.train.pulls.pop();
+    this.reportTraining('ready');
   }
 
   cancelTraining() {
@@ -161,7 +177,7 @@ export class TriggerDetector {
 
   reportTraining(phase) {
     const { pulls, target } = this.train;
-    this.onTrainProgress?.({ phase, n: Math.min(pulls.length, target), target });
+    this.onTrainProgress?.({ phase, n: pulls.length, target });
   }
 
   resetAudio() {
@@ -368,36 +384,28 @@ export class TriggerDetector {
 
   addTrainingSound(sound, peak, t) {
     const tr = this.train;
-    if (tr.phase === 'settle') return;
-    tr.since = t;
-    if (tr.phase === 'pull') {
-      tr.pulls.push({ click: sound, peak, others: [] });
-      tr.phase = 'release';
-      this.reportTraining('release');
-    } else {
-      tr.pulls.at(-1).others.push(sound);
-    }
+    if (tr.listenAt === null || t < tr.listenAt) return;
+    tr.listenAt = null;
+    tr.pulls.push({ click: sound, peak });
+    const enough = tr.pulls.length >= tr.target;
+    const prof = enough ? this.buildProfile(tr.pulls, tr.target) : null;
+    if (prof) this.saveProfile(prof);
+    const failed = !prof && tr.pulls.length >= TRAIN_MAX_PULLS;
+    if (prof || failed) this.training = false; // so whoever hears the report sees training as over
+    this.reportTraining(prof ? 'done' : failed ? 'failed' : enough ? 'again' : 'got');
+    if (!this.training) this.train = null;
   }
 
-  /** Move training along as time passes. t is how far the audio has been examined. */
+  /** Report when listening opens, and give up if no pull comes. t is how far the audio has been examined. */
   stepTraining(t) {
     const tr = this.train;
-    tr.since ??= t;
-    if (tr.phase === 'settle' && t - tr.since > TRAIN_SETTLE) tr.phase = 'pull';
-    if (tr.phase !== 'release') return;
-    if (t - tr.since < (tr.pulls.at(-1).others.length ? TRAIN_QUIET : TRAIN_NO_RESET)) return;
-
-    const prof = tr.pulls.length >= tr.target ? this.buildProfile(tr.pulls, tr.target) : null;
-    if (prof) {
-      this.saveProfile(prof);
-      this.reportTraining('done');
-      this.cancelTraining();
-    } else if (tr.pulls.length >= TRAIN_MAX_PULLS) {
-      this.reportTraining('failed');
-      this.cancelTraining();
-    } else {
-      tr.phase = 'pull';
-      this.reportTraining(tr.pulls.length >= tr.target ? 'again' : 'pull');
+    if (tr.listenAt === null || t < tr.listenAt) return;
+    if (t - tr.listenAt > TRAIN_TIMEOUT) {
+      tr.listenAt = null;
+      this.reportTraining('unheard');
+    } else if (!tr.open) {
+      tr.open = true;
+      this.reportTraining('listen');
     }
   }
 
@@ -407,10 +415,7 @@ export class TriggerDetector {
     const good = alike.reduce((a, b) => (b.length > a.length ? b : a));
     if (good.length < target) return null;
     const clicks = good.map(p => p.click);
-    // Another shot fired before the pull was over is not a sound to ignore.
-    const isClick = s => matchTo(s, clicks) >= Math.min(...clicks.map(c => matchTo(c, clicks.filter(o => o !== c))));
-    const others = pulls.flatMap(p => p.others).filter(s => !isClick(s)).slice(-12);
     const meanPeak = good.reduce((a, p) => a + p.peak, 0) / good.length;
-    return { clicks, others, minPeak: Math.max(0.02, meanPeak * 0.2), meanPeak };
+    return { clicks, others: [], minPeak: Math.max(0.02, meanPeak * 0.2), meanPeak };
   }
 }

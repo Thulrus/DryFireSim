@@ -95,6 +95,31 @@
         </p>
       </div>
 
+      <div class="section">
+        <h3>Aim Marker (Phone Mode)</h3>
+        <label class="field">Shape
+          <select id="aimStyle">
+            <option value="cross">Crosshair</option>
+            <option value="dot">Dot</option>
+            <option value="circle">Circle</option>
+            <option value="circle-dot">Circle and dot</option>
+            <option value="off">Off</option>
+          </select>
+        </label>
+        <label class="field">Color
+          <select id="aimColor">
+            <option value="#2bd576">Green</option>
+            <option value="#ff3b41">Red</option>
+            <option value="#ffb020">Orange</option>
+            <option value="#ff4fd8">Pink</option>
+            <option value="#ffffff">White</option>
+            <option value="#101418">Black</option>
+          </select>
+        </label>
+        <label class="field">Size<input id="aimSize" type="range" min="0.4" max="2.5" step="0.1" /></label>
+        <p class="small" style="margin:8px 0 0">Shows where the rifle points. You can also change the shape on the phone, under More.</p>
+      </div>
+
       <details class="section">
         <summary>Add Custom Target</summary>
         <label class="field">Shape
@@ -148,7 +173,7 @@
 
       <details class="section step" id="stepTrigger">
         <summary><span class="dot">4</span>Trigger sound<span class="val" id="chkTriggerVal"></span></summary>
-        <p class="small">The phone listens for your trigger. Teach it the sound with four dry pulls, so that resets and other noises are ignored. Instructions appear here in large text.</p>
+        <p class="small">The phone listens for your trigger. Teach it the sound with four dry pulls: press Listen (here, on the phone, or with <strong>Space</strong>) just before each one. It ignores everything in between, so take your time to reset.</p>
         <p class="small">Or skip this and tap FIRE on the phone for each shot.</p>
         <div class="btn-row">
           <button id="trainStepBtn" class="btn primary">Train Trigger (4×)</button>
@@ -173,7 +198,6 @@
         <label class="field">Scope right of camera (mm)<input id="scopeRightMm" type="number" min="-150" max="150" step="1" value="0" /></label>
         <label class="field">Scope above camera (mm)<input id="scopeUpMm" type="number" min="-150" max="150" step="1" value="50" /></label>
         <label class="field">Use aim from before click (ms)<input id="leadMs" type="number" min="0" max="150" step="5" value="30" /></label>
-        <label class="field">Show live aim (phone)<input id="showAim" type="checkbox" checked /></label>
         <label class="field">Show markers<input id="showMarkers" type="checkbox" checked /></label>
         <label class="field">Marker size<input id="markerSize" type="range" min="0.05" max="0.16" step="0.01" value="0.09" /></label>
         <div class="btn-row">

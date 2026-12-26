@@ -6,7 +6,7 @@ import { ClockSync, createHost, randomRoomCode } from '../net/link.js';
 import { qrcode } from '../../vendor/qrcode.mjs';
 import { RangeScene } from './scene.js';
 import { RangeAudio } from './sound.js';
-import { angularBox, hitTestTarget, scoreHit, STAGES, USPSA_OUTLINE, USPSA_ZONES } from './targets.js';
+import { angularBox, hitTestTarget, layOut, scoreHit, STAGES, USPSA_OUTLINE, USPSA_ZONES } from './targets.js';
 import { visibleHeight } from './terrain.js';
 import { Course } from './course.js';
 import { KeepAwake } from '../core/keep-awake.js';
@@ -52,7 +52,9 @@ const state = {
     scopeUpMm: 50,
     leadMs: 30,
     showMarkers: true,
-    showAim: true,
+    aimStyle: 'cross', // where the rifle points: one of AIM_STYLES
+    aimColor: '#2bd576',
+    aimSize: 1,
     markerSize: 0.09,
     tempF: 59,
     pressInHg: 29.92,
@@ -78,7 +80,7 @@ const state = {
   lastPose: null,
   poses: [], // last second of poses, so zeroing can use the one from just before the click
   setupStep: -1,
-  training: false, // the phone is learning the trigger sound
+  training: null, // while the phone is learning the trigger sound: { hearing, n }
   skipTrigger: false, // user chose to shoot without training the trigger sound
   zero: null,
   zeroSaved: false, // zero came from an earlier visit, so the phone may have moved since
@@ -107,7 +109,11 @@ const state = {
 function loadSaved() {
   try {
     const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
-    if (s && typeof s === 'object') Object.assign(state.settings, s);
+    if (s && typeof s === 'object') {
+      if (s.showAim === false) s.aimStyle ??= 'off'; // the older on/off setting
+      delete s.showAim;
+      Object.assign(state.settings, s);
+    }
   } catch {}
   try {
     const z = JSON.parse(localStorage.getItem(ZERO_KEY) || 'null');
@@ -299,7 +305,10 @@ function updateSetupChecklist() {
     steps.forEach(([id], i) => { $(id).open = i === current; });
     state.setupStep = current;
   }
-  $('trainStepBtn').disabled = !state.phoneConnected;
+  const tr = state.training;
+  $('trainStepBtn').disabled = !state.phoneConnected || !!tr?.hearing;
+  $('trainStepBtn').textContent = !tr ? 'Train Trigger (4×)' : tr.hearing ? 'Listening…' : `Listen for Pull ${tr.n + 1}`;
+  $('skipTriggerBtn').textContent = tr ? 'Cancel' : 'Skip';
   $('zeroStartBtn').textContent = state.zeroing ? 'Cancel Zero' : state.zero ? 'Zero Again (3×)' : 'Start Zero (3×)';
   $('widthWarn').textContent = window.outerWidth < screen.width * 0.95
     ? 'This window is narrower than the screen, so targets will be the wrong size. Go fullscreen.' : '';
@@ -346,7 +355,25 @@ function sendLayoutToPhone() {
   });
   sendZeroState();
   sendCourseState();
+  sendAimStyle();
 }
+
+const AIM_STYLES = { cross: 'Cross', dot: 'Dot', circle: 'Circle', 'circle-dot': 'Both', off: 'Off' };
+
+function sendAimStyle() {
+  state.link?.send({ type: 'aim-style', name: AIM_STYLES[state.settings.aimStyle] });
+}
+
+function setAimStyle(style) {
+  state.settings.aimStyle = AIM_STYLES[style] ? style : 'cross';
+  $('aimStyle').value = state.settings.aimStyle;
+  saveSettings();
+  sendAimStyle();
+}
+
+/** The phone's Armed/Safe switch is on Safe. It only concerns the rifle, so Mouse Mode is not affected. */
+const isSafe = () => state.mode === 'phone' && !!state.phoneInfo?.safe;
+const SAFE_NOTICE = 'The phone is on Safe, so nothing fires. Tap Safe on the phone to arm it.';
 
 function updateQrForRoom(roomId) {
   $('roomCode').textContent = roomId;
@@ -391,7 +418,7 @@ function startHost(requestedId = null, retried = false) {
       onDisconnect: () => {
         state.phoneConnected = false;
         state.phoneInfo = null;
-        state.training = false;
+        state.training = null;
         state.lastPose = null;
         state.setupStep = -1;
         $('phoneInfo').textContent = 'Phone disconnected. It reconnects by itself while its page is open. Otherwise, scan again.';
@@ -427,7 +454,9 @@ function handlePhoneMessage(msg) {
     return;
   }
   if (msg.type === 'train') {
-    state.training = !['done', 'failed', 'cancelled'].includes(msg.phase);
+    const over = ['done', 'failed', 'cancelled'].includes(msg.phase);
+    state.training = over ? null : { hearing: msg.phase === 'wait' || msg.phase === 'listen', n: msg.n };
+    updateSetupChecklist();
     if (state.zeroing) return;
     clearTimeout(bannerTimer);
     if (msg.phase === 'cancelled') { hideBanner(); return; }
@@ -449,6 +478,11 @@ function handlePhoneMessage(msg) {
   }
   if (msg.type === 'cmd' && msg.cmd === 'zero-start') {
     startZero();
+    return;
+  }
+  if (msg.type === 'cmd' && msg.cmd === 'aim-next') {
+    const all = Object.keys(AIM_STYLES);
+    setAimStyle(all[(all.indexOf(state.settings.aimStyle) + 1) % all.length]);
     return;
   }
   if (msg.type === 'cmd' && msg.cmd === 'zero-cancel') {
@@ -568,6 +602,7 @@ function startZero() {
   }
   setMode('phone');
   if (state.mode !== 'phone') return; // waiting on the safety check
+  if (isSafe()) { sendNotice(SAFE_NOTICE); return; }
   clearTimeout(bannerTimer);
   state.zeroing = true;
   setCall(null);
@@ -578,7 +613,7 @@ function startZero() {
 }
 
 function captureZeroSample(tShot = performance.now()) {
-  if (!state.zeroing || !state.lastPose) return;
+  if (!state.zeroing || !state.lastPose || isSafe()) return;
   // Like a shot, use the aim from just before the click rather than after its jolt.
   const before = state.poses.filter(p => p.t <= tShot - state.settings.leadMs).pop();
   state.zeroSamples.push((before || state.lastPose).H);
@@ -642,6 +677,7 @@ function updateTargetLine(now) {
     problem = true;
     if (!state.phoneConnected) text = 'Phone not connected: check its screen';
     else if (!fresh) text = 'Tracking lost: point the phone at the screen';
+    else if (isSafe()) text = 'SAFE: shots are off';
     else if (state.zeroing) text = `Zeroing: ${state.zeroSamples.length} of 3`;
     else if (state.training) text = 'Learning your trigger';
     else if (!state.zero) text = 'Not zeroed: press Zero on the phone';
@@ -688,11 +724,7 @@ function useLoadClass(cls) {
 /** Fresh targets for a stage. Unknown-distance stages move them, keeping each at the same place on screen. */
 function placeTargets() {
   const st = state.stage;
-  state.targets = st.targets.map(t => {
-    if (!st.randomYd) return { ...t };
-    const yd = Math.round(between(st.randomYd) / 5) * 5;
-    return { ...t, yd, xFt: (t.xFt * yd) / t.yd, yFt: Math.max(2, yd * 0.007), hidden: true };
-  });
+  state.targets = layOut(st);
   state.down.clear();
   state.standUpAt = 0;
   scene.loadTargets(state.targets);
@@ -709,7 +741,7 @@ function selectStage(stageId) {
   state.settings.stageId = st.id;
   useLoadClass(st.loadClass);
   saveSettings();
-  scene.setView(st.eyeFt, st.bayYd, st.terrain);
+  scene.setView(st.eyeFt, st.terrain);
   clearMarks();
   updateWind(performance.now());
   placeTargets();
@@ -786,6 +818,7 @@ function startCourse(fromPhone = false) {
   if (fromPhone && state.mode !== 'phone') setMode('phone');
   if (fromPhone && state.mode !== 'phone') return; // waiting on the safety check
   if (state.zeroing) return;
+  if (isSafe()) { sendNotice(SAFE_NOTICE); return; }
   if (state.mode === 'phone' && !state.zero) { sendNotice(NOT_ZEROED); return; }
   clearMarks();
   placeTargets();
@@ -869,6 +902,7 @@ function updateDopeTable() {
 
 /** Pick the active target nearest in angle to the aim ray, and solve impact. */
 function fireShot(tShot = performance.now(), source = 'mouse') {
+  if (isSafe()) { sendNotice(SAFE_NOTICE); return; }
   if (state.course?.active && tShot < state.course.goAt) {
     // Between rounds this is usually the shooter resetting the gun, so say nothing.
     if (!state.course.rounds.length) setCall('info', 'TOO EARLY', 'wait for the beep');
@@ -1210,9 +1244,10 @@ function drawReticleOverlay() {
   }
 
   // Aim point / crosshair
-  let x = state.mousePos.x, y = state.mousePos.y, cant = 0;
+  let x = state.mousePos.x, y = state.mousePos.y, cant = 0, style = 'cross', size = 1, color = '#ff5a5f';
   if (state.mode === 'phone') {
-    if (!state.currentAim || !state.settings.showAim) return;
+    ({ aimStyle: style, aimSize: size, aimColor: color } = state.settings);
+    if (!state.currentAim || style === 'off') return;
     x = state.currentAim.x;
     y = state.currentAim.y;
     cant = state.currentAim.cant;
@@ -1222,10 +1257,18 @@ function drawReticleOverlay() {
   octx.save();
   octx.translate(x, y);
   octx.rotate(cant);
-  octx.strokeStyle = state.mode === 'phone' ? 'rgba(43,213,118,0.9)' : 'rgba(20,24,28,0.85)';
+  octx.strokeStyle = state.mode === 'phone' ? color : 'rgba(20,24,28,0.85)';
   octx.lineWidth = 1.6;
   if (state.mode === 'mouse') { octx.shadowColor = 'rgba(255,255,255,0.95)'; octx.shadowBlur = 3; } // stays visible on dark dirt
-  const arm = Math.max(46, pxPerMrad * 4);
+  const arm = Math.max(46, pxPerMrad * 4) * size;
+  if (style !== 'cross') {
+    octx.fillStyle = color;
+    octx.lineWidth = 2;
+    if (style !== 'dot') { octx.beginPath(); octx.arc(0, 0, 18 * size, 0, Math.PI * 2); octx.stroke(); }
+    if (style !== 'circle') { octx.beginPath(); octx.arc(0, 0, (style === 'dot' ? 5 : 2.5) * size, 0, Math.PI * 2); octx.fill(); }
+    octx.restore();
+    return;
+  }
   octx.beginPath();
   octx.moveTo(-arm, 0); octx.lineTo(-5, 0);
   octx.moveTo(5, 0); octx.lineTo(arm, 0);
@@ -1236,7 +1279,7 @@ function drawReticleOverlay() {
   // MIL hash marks
   for (let m = 1; m <= 3; m++) {
     const d = m * pxPerMrad;
-    if (d < 8) continue;
+    if (d < 8 || d > arm) continue;
     octx.beginPath();
     octx.moveTo(d, -4); octx.lineTo(d, 4);
     octx.moveTo(-d, -4); octx.lineTo(-d, 4);
@@ -1246,7 +1289,7 @@ function drawReticleOverlay() {
   }
 
   // Center dot
-  octx.fillStyle = state.mode === 'phone' ? '#2bd576' : '#ff5a5f';
+  octx.fillStyle = color;
   octx.beginPath(); octx.arc(0, 0, 2.5, 0, Math.PI * 2); octx.fill();
   octx.restore();
 }
@@ -1296,7 +1339,9 @@ function syncInputsFromSettings() {
   $('scopeUpMm').value = state.settings.scopeUpMm;
   $('leadMs').value = state.settings.leadMs;
   $('showMarkers').checked = state.settings.showMarkers;
-  $('showAim').checked = state.settings.showAim;
+  $('aimStyle').value = state.settings.aimStyle;
+  $('aimColor').value = state.settings.aimColor;
+  $('aimSize').value = state.settings.aimSize;
   $('markerSize').value = state.settings.markerSize;
 
   $('loadPreset').value = state.settings.loadId;
@@ -1386,7 +1431,8 @@ function wireEvents() {
   // Custom target
   $('addTargetBtn').addEventListener('click', () => {
     const shape = $('ctShape').value;
-    const yd = parseFloat($('ctYd').value) || 400;
+    const yd = parseFloat($('ctYd').value) || 400, { maxYd } = state.stage;
+    if (maxYd && yd > maxYd) { sendNotice(`This range ends at ${maxYd} yards. Pick a closer distance or another stage.`); return; }
     const widthIn = parseFloat($('ctW').value) || 10;
     const heightIn = parseFloat($('ctH').value) || 12;
     const xFt = parseFloat($('ctX').value) || 0;
@@ -1396,7 +1442,7 @@ function wireEvents() {
       label: `${yd}yd ${widthIn}" ${shape}`,
       kind: shape === 'paper' ? 'paper' : 'steel',
       shape, yd, xFt,
-      yFt: isPistol() ? state.stage.eyeFt : visibleHeight(state.stage.terrain, xFt, yd, heightIn, Math.max(1.5, yd * 0.005), state.stage.eyeFt),
+      yFt: visibleHeight(state.stage.terrain, xFt, yd, heightIn, isPistol() ? state.stage.eyeFt : Math.max(1.5, yd * 0.005), state.stage.eyeFt),
       widthIn, heightIn,
       ...(mover > 0 ? { mover: { spanFt: Math.max(8, yd * 0.03), speedMph: mover } } : {}),
     };
@@ -1439,14 +1485,20 @@ function wireEvents() {
     drawMarkerLayer();
   });
 
-  $('showAim').addEventListener('change', e => { state.settings.showAim = e.target.checked; saveSettings(); });
+  $('aimStyle').addEventListener('change', e => { setAimStyle(e.target.value); e.target.blur(); });
+  $('aimColor').addEventListener('change', e => { state.settings.aimColor = e.target.value; saveSettings(); e.target.blur(); });
+  $('aimSize').addEventListener('input', e => { state.settings.aimSize = parseFloat(e.target.value); saveSettings(); });
 
   $('newCodeBtn').addEventListener('click', () => startHost());
   $('trainStepBtn').addEventListener('click', () => {
     state.skipTrigger = false;
-    state.link?.send({ type: 'cmd', cmd: 'train-trigger' });
+    state.link?.send({ type: 'cmd', cmd: state.training ? 'train-listen' : 'train-trigger' });
   });
-  $('skipTriggerBtn').addEventListener('click', () => { state.skipTrigger = true; updateSetupChecklist(); });
+  $('skipTriggerBtn').addEventListener('click', () => {
+    if (state.training) { state.link?.send({ type: 'cmd', cmd: 'train-cancel' }); return; }
+    state.skipTrigger = true;
+    updateSetupChecklist();
+  });
   $('shootModeBtn')?.addEventListener('click', () => {
     document.body.classList.remove('drawer-open');
     if (state.phoneConnected) setMode('phone');
@@ -1518,7 +1570,8 @@ function wireEvents() {
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
     if (e.code === 'Space') {
       e.preventDefault();
-      if (state.zeroing) captureZeroSample();
+      if (state.training) state.link?.send({ type: 'cmd', cmd: 'train-listen' });
+      else if (state.zeroing) captureZeroSample();
       else fireShot(performance.now(), 'key');
     } else if (e.code === 'Escape') {
       cancelZero();

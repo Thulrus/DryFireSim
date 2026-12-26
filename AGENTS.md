@@ -39,26 +39,30 @@ owner's machine after changing `trigger.js`.
 - `js/phone/app.js`: phone UI. `js/phone/trigger.js`: `TriggerDetector`, the microphone click detector.
   `js/phone/mic-worklet.js`: captures audio off the main thread, so camera tracking cannot cause gaps.
 - `js/range/app.js`: PC UI, modes, setup steps, shots, log. `scene.js`: three.js range. `targets.js`: stage
-  list, hit tests and scoring. `course.js`: rules and timer for scored stages (no DOM, unit tested). `terrain.js`: hills (`TERRAINS`), berms, trees and rocks, line of sight. `sound.js`: synthesized sounds.
+  list, hit tests and scoring. `course.js`: rules and timer for scored stages (no DOM, unit tested). `landscapes.js`: each stage's setting as data (ground, light, sky, plants, props, flags). `terrain.js`: ground height, scattered plants and line of sight (no three.js, unit tested). `scenery.js`: draws the setting. `sound.js`: synthesized sounds.
 - `test/synthcam.js`: simulated camera images with known true aim. `test/reference-trajectories.json`: four loads.
 - `vendor/`: three.js 0.188.0, PeerJS 1.5.5, qrcode-generator 2.0.4 (all MIT). `three.module.js` needs
   `three.core.js` beside it.
-- `stand-in/`: 3D-printed handgun and rifle props, and a clamp that holds the phone on any object. **Read `stand-in/STATUS.md` first** for what is designed, printed and
+- `stand-in/`: 3D-printed handgun and rifle props, and a clamp and two mounts (rail, M-LOK) that hold the phone on other objects. **Read `stand-in/STATUS.md` first** for what is designed, printed and
   waiting. `stand-in/DESIGN-BRIEF.md` quotes the limits in `trigger.js`, so update it if those change.
 
 ## Behaviour to preserve
 
 - **Phone Mode means a real rifle.** `setMode('phone')` refuses until the safety check is confirmed. Clicks from
   the phone never fire at the mouse cursor.
-- **No berm, hill, tree or wind flag may hide a target**; `test/terrain.test.js` checks this. Target `yFt` is measured from the
-  ground at the shooter's feet, so on hilly stages set it with `onHill()`. The view stays level: only about 2° up or down
+- **No ground, plant, prop or wind flag may hide a target**; `test/terrain.test.js` checks this. Target `yFt` is measured from the
+  ground at the shooter's feet, so set it with `onHill()` where the ground is not flat. The view stays level: only about 2° up or down
   fits on screen, so the DOPE card still assumes level fire.
+- **Small targets must stand out.** Haze is off on target faces, and far ground must not get too pale: keep steel at least 2:1
+  brighter than what is behind it (paint it on snow). Ten Dots, Bullseye and the Groups stages are plain on purpose.
 - **Shooting text is sized from viewing distance** (`--read-px`), and everything on screen stays inside the
   marker safe rectangle (`--safe-*`). The open panel covers three markers, so zeroing and timed stages close it.
 - **Both screens must stay on.** Use `KeepAwake`, not the wake lock directly: it asks again after the page was hidden or the
   lock was lost, and both pages show a warning if the browser refuses. The PC holds it in Phone Mode, as a rifle never touches the mouse.
 - **The phone shows one next step.** `nextStep()` in the phone's `app.js` decides the hint and the blue button. The PC's
   checklist has five steps, including the trigger sound, so nobody is told to dry fire while the mic is off.
+- **The phone's Armed/Safe switch blocks every shot in Phone Mode**, including zeroing, stage starts and the PC's own Fire
+  button (`isSafe()`). It travels in `hello`, so it survives a reconnect. Training still works on Safe.
 - **A lost link repairs itself.** The phone redials once it has paired, and the PC keeps its code across reloads (per tab).
 - **A zero from an earlier visit is labelled** ("from last time"), because the phone may have moved on its mount.
 - **The PC announces each sound it plays** (`sound` message) so the phone's microphone ignores it. New sounds must
@@ -69,7 +73,8 @@ owner's machine after changing `trigger.js`.
   stages report corrections in inches, the others in mrad.
 - **A click is judged 60 ms after it starts** (sudden, brief, and like the trained click), but keeps its true time.
   "Like" compares loudness over time as well as tone: the printed trigger's strike is two hits 5 ms apart, its reset one
-  hit with nearly the same tone. Training takes one pull at a time and stores resets separately, as sounds to ignore.
+  hit with nearly the same tone. Training records only the first click after the user presses Listen, because the owner found that
+  automatic listening picked up handling noise and resets. On the owner's recording, no reset fires without training on resets.
   Zeroing and shots both use the aim from just before that time.
 
 ## Conventions

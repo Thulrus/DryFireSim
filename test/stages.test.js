@@ -10,11 +10,11 @@ const run = (id, rand = () => 0) => { const c = new Course(stage(id), rand); c.s
 test('every target fits between the markers and above the readout on a default screen', () => {
   // 597 mm wide 16:9 screen at 3 m: usable area in mrad from the center.
   for (const st of STAGES) for (const t of st.targets) {
-    const yds = st.randomYd || [t.yd];
-    for (const yd of yds) {
+    if (!st.randomYd) { // random layouts are checked in terrain.test.js
+      const yd = t.yd;
       const b = angularBox({ ...t, yd, xFt: t.xFt * yd / t.yd }, st.eyeFt);
-      // Hill targets also stay below the row of status buttons along the top.
-      assert.ok(b.left > -85 && b.right < 85 && b.top < (st.terrain ? 35 : 42) && b.bottom > -29, `${st.id}/${t.id} at ${yd}: ${JSON.stringify(b)}`);
+      // Rifle targets also stay below the row of status buttons along the top.
+      assert.ok(b.left > -85 && b.right < 85 && b.top < (st.loadClass === 'pistol' ? 42 : 35) && b.bottom > -29, `${st.id}/${t.id} at ${yd}: ${JSON.stringify(b)}`);
     }
   }
 });

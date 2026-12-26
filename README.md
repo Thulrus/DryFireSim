@@ -22,7 +22,7 @@ Phone cameras and microphones require HTTPS, which GitHub Pages provides. To hos
 1. Open https://thulrus.github.io/DryFireSim/ on your PC.
 2. Confirm the safety check. The **Setup** tab then walks you through each step, starting with screen size and viewing distance.
 3. Scan the QR code with your phone (opens `phone.html`).
-4. On the phone, the blue button at the bottom always shows the next step: **Start Camera**, **Turn Mic On**, then **Train Trigger**. Point the phone at the screen until the markers are outlined, and tap **Refocus & Lock** if the picture is blurry. To train, follow the prompts on either screen: pull and hold, then let go. This teaches it to ignore the trigger reset and other sounds. You can skip the mic and tap **FIRE** instead.
+4. On the phone, the blue button at the bottom always shows the next step: **Start Camera**, **Turn Mic On**, then **Train Trigger**. Point the phone at the screen until the markers are outlined, and tap **Refocus & Lock** if the picture is blurry. To train, press **Listen** just before each of four trigger pulls. It records only that click and ignores everything in between, so reset at your own pace, and tap **Undo** if it caught the wrong sound. You can skip the mic and tap **FIRE** instead.
 5. On the PC: tap **Start Zero (3×)**, aim at the center dot, and dry fire 3 times.
 6. Pick a stage in the **Range** tab and practice. **Start** on the phone's Shoot screen begins scored stages.
 
@@ -35,6 +35,8 @@ This generates a self-signed certificate in `.cert/` (using `openssl`) and serve
 For quick same-machine testing without a real phone camera, click **Open Phone Page in a Tab** under Setup > Advanced (uses `BroadcastChannel` with room code `local-demo`).
 
 Both screens stay on while you practice, if the browser allows it, and say so if it does not. If the connection drops or either page reloads, the phone pairs again by itself while both pages are open.
+
+The phone's Shoot Screen has an **Armed/Safe** switch. On Safe, nothing fires, so you can handle the rifle freely. It only controls this app: it does not make a firearm safe. To change or hide the marker that follows your aim, use **Aim Marker** in the Range tab, or **More > Aim** on the phone.
 
 ## Mouse Mode Controls
 - **Move cursor**: aim
@@ -56,7 +58,7 @@ Scored stages start with a beep from the **Start** button on the PC or phone, an
 - **Subpixel Fiducial Tracking**: 8 coded 6×6 markers with linear-light edge fitting (~0.003 mrad RMS synthetic accuracy) and single-parameter radial lens distortion calibration.
 - **Parallax & Cant Correction**: camera-to-scope offset correction from image scale, live cant readout, and `aimAtBreak()` linear fit evaluated just before the trigger break.
 - **Real Turret Dialing**: dialing your rifle's turrets shifts the reticle relative to the bore; no turret input needed.
-- **On-Device Trigger Detection**: Web Audio API transient detector that adapts to room noise and ignores the PC's own sounds, with 4-pull training that learns your trigger's click and its reset separately.
+- **On-Device Trigger Detection**: Web Audio API transient detector that adapts to room noise and ignores the PC's own sounds, with 4-pull training that records only the click you ask it to.
 - **G1/G7 Ballistics Solver**: RK4 3-DOF point-mass solver with moist-air atmosphere, wind vector, cant deflection, and Litz spin drift — verified to `< 0.07 in` against `py-ballisticcalc` across 0–1200 yd.
 - **3D Range (Three.js)**: true angular scale matching monitor size and viewing distance; steel gongs/plates/IPSC silhouettes with swing recoil, paper targets with scoring/group size (ES & MOA), movers, custom targets, bullet vapor trace, dirt miss puffs, wind flags, delayed metallic steel ring, spotter inset, wobble trace, and CSV shot log export.
 

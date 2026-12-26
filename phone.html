@@ -137,6 +137,15 @@
     body.controls-hidden #shootControls.pos-right { transform: translateY(-50%) scale(0.96); }
 
     #shootFireBtn { padding: 13px 10px; font-size: 16px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; border-radius: 10px; }
+    .fire-row { display: flex; gap: 6px; flex-wrap: wrap; }
+    #shootFireBtn { flex: 2 1 140px; }
+    #sSafeBtn { flex: 1 1 96px; padding: 6px 8px; border-radius: 10px; line-height: 1.2; }
+    #sSafeBtn strong { display: block; font-size: 16px; text-transform: uppercase; letter-spacing: .04em; }
+    #sSafeBtn span { font-size: 11px; font-weight: 500; opacity: .85; }
+    #sSafeBtn.armed { background: rgba(244,183,64,.2); color: #ffe3a3; border-color: rgba(244,183,64,.6); }
+    #sSafeBtn.safe { background: var(--ok); color: #06180f; border-color: transparent; }
+    body:not(.training) .training-only { display: none !important; }
+    body.training #enterShootBtn, body.training #sMainRow, body.training #sMoreRow, body.training #sSafeBtn { display: none; }
     .dock-row { display: flex; gap: 5px; flex-wrap: wrap; }
     button:disabled { opacity: .4; }
     .dock-row[hidden] { display: none; }
@@ -145,6 +154,12 @@
     .dock-row button { flex: 1; padding: 11px 5px; font-size: 13px; border-radius: 8px; min-width: 44px; white-space: nowrap; }
     #shootControls.pos-left .dock-row button,
     #shootControls.pos-right .dock-row button { flex: 1 1 46%; }
+    #shootControls.pos-left, #shootControls.pos-right { max-height: calc(100vh - 12px); overflow-y: auto; }
+    @media (max-height: 480px) { /* phone on its side: everything must fit in the side dock */
+      .dock-row button { padding: 7px 4px; }
+      #shootControls.pos-left #shootFireBtn, #shootControls.pos-right #shootFireBtn { padding: 9px 4px; font-size: 14px; white-space: nowrap; }
+      #sSafeBtn { padding: 4px 8px; }
+    }
   </style>
 </head>
 <body>
@@ -160,6 +175,7 @@
       <span id="trackPill" class="pill">Idle</span>
       <span id="micPill" class="pill">Mic off</span>
       <span id="zeroPill" class="pill">Not zeroed</span>
+      <span id="safePill" class="pill ok" hidden>Safe</span>
       <span id="awakePill" class="pill warn" hidden>Screen may sleep</span>
     </div>
 
@@ -223,7 +239,7 @@
         <span class="muted">Level</span>
         <div class="meter"><div id="micBar"></div><div id="micThresh"></div></div>
       </div>
-      <div id="micMsg" class="muted" role="status">Turn the mic on, then train it on your trigger so the reset and other sounds are ignored. Without the mic, use the FIRE button.</div>
+      <div id="micMsg" class="muted" role="status">Turn the mic on, then train it on your trigger so other sounds are ignored. Without the mic, use the FIRE button.</div>
       <details>
         <summary>Advanced trigger settings</summary>
         <div class="row">
@@ -246,6 +262,8 @@
       <div id="nextHint" role="status"></div>
       <div class="cta-row">
         <button id="nextBtn" class="primary" hidden></button>
+        <button id="trainUndoBtn" class="training-only">Undo</button>
+        <button id="trainCancelBtn" class="training-only">Cancel</button>
         <button id="enterShootBtn">Shoot Screen →</button>
       </div>
     </div>
@@ -260,6 +278,7 @@
       <div class="group">
         <span id="sTrackPill" class="pill">Idle</span>
         <span id="sFpsPill" class="pill">0 fps</span>
+        <span id="sSafePill" class="pill ok" hidden>Safe</span>
         <span id="sAwakePill" class="pill warn" hidden>Screen may sleep</span>
       </div>
       <div class="group">
@@ -272,8 +291,15 @@
     <div id="tapHint">Tap anywhere to show controls</div>
 
     <div id="shootControls" class="pos-bottom">
-      <button id="shootFireBtn" class="danger">Fire / Tap Shot</button>
-      <div class="dock-row">
+      <div class="fire-row">
+        <button id="sSafeBtn" class="armed" aria-pressed="false"><strong>Armed</strong><span>tap for safe</span></button>
+        <button id="shootFireBtn" class="danger">Fire / Tap Shot</button>
+      </div>
+      <div class="dock-row training-only">
+        <button id="sTrainUndoBtn" class="ghost">Undo Last Pull</button>
+        <button id="sTrainCancelBtn" class="ghost">Cancel Training</button>
+      </div>
+      <div class="dock-row" id="sMainRow">
         <button id="sZeroBtn" class="primary">Zero (3×)</button>
         <button id="sStartBtn" class="ghost" hidden>Start Stage</button>
         <button id="sMicBtn" class="ghost">Mic: Off</button>
@@ -283,6 +309,7 @@
         <button id="exitShootBtn" class="ghost">Setup</button>
         <button id="sZoomBtn" class="ghost">View: Fill</button>
         <button id="sDockBtn" class="ghost">Dock: Bot</button>
+        <button id="sAimBtn" class="ghost" disabled>Aim: Cross</button>
         <button id="sMarkersBtn" class="ghost">Boxes: On</button>
         <button id="sDimBtn" class="ghost">Dark</button>
         <button id="sHideBtn" class="ghost">Hide UI</button>

@@ -2,11 +2,11 @@
 //
 // Each stage has: group (menu heading), desc, eyeFt (shooter's eye height), loadClass (kind of load it is meant for),
 // an optional `course` (see course.js; without one it is open practice), and optional extras:
-//   bayYd      puts a dirt wall close behind the targets
 //   windShift  {mph: [min, max], everySec: [min, max]}: crosswind that changes and is not shown
 //   randomYd   [min, max]: targets get random distances, hidden until hit
-//   terrain    hilly ground from terrain.js, used instead of the flat range. Give target heights with onHill().
-import { PRONE_EYE_FT, TERRAINS, groundFt } from './terrain.js';
+// Every stage has a `terrain`: its setting, from landscapes.js. Give target heights with onHill() where the ground is not flat.
+//   maxYd      farthest custom target, where a wall or berm ends the range
+import { PRONE_EYE_FT, TERRAINS, groundFt, visibleHeight } from './terrain.js';
 
 export { PRONE_EYE_FT };
 export const STANDING_EYE_FT = 5;
@@ -31,52 +31,52 @@ const longRange = { group: 'Long range', eyeFt: PRONE_EYE_FT, loadClass: 'rifle'
 const rimfire = { group: 'Rimfire', eyeFt: PRONE_EYE_FT, loadClass: 'rimfire' };
 
 /** Steel whose center is aboveFt over the ground where it stands. */
-const onHill = (terrain, id, label, shape, yd, xFt, aboveFt, widthIn, heightIn) =>
-  steel(id, label, shape, yd, xFt, groundFt(terrain, xFt, -yd * 3) + aboveFt, widthIn, heightIn);
+const onHill = (terrain, id, label, shape, yd, xFt, aboveFt, widthIn, heightIn, extra) =>
+  steel(id, label, shape, yd, xFt, groundFt(terrain, xFt, -yd * 3) + aboveFt, widthIn, heightIn, extra);
+const { hillside, valley, canyon, ranch, desert, lane, quarry, prairie, grassland, basin, snowfield, farm, creek } = TERRAINS;
 const hills = { group: 'Hills and valleys', eyeFt: PRONE_EYE_FT, loadClass: 'rifle' };
-const { hillside, valley, canyon } = TERRAINS;
 
 export const STAGES = [
   {
-    id: 'steel-gallery', name: 'Known-Distance Steel (300–1000 yd)', ...longRange,
+    id: 'steel-gallery', name: 'Known-Distance Steel (300–1000 yd)', ...longRange, terrain: ranch,
     desc: 'Six steel targets at marked distances. Dial from the DOPE card and take your time.',
     targets: [
-      steel('s300', '300yd 8" Gong', 'circle', 300, -36, 2.0, 8),
-      steel('s400', '400yd 10" Gong', 'circle', 400, -26, 2.5, 10),
-      steel('s500', '500yd 12" Gong', 'circle', 500, -9, 3.0, 12),
-      steel('s650', '650yd 2/3 IPSC', 'ipsc', 650, 19, 4.0, 12, 20),
-      steel('s800', '800yd IPSC', 'ipsc', 800, 62, 5.5, 18, 30),
-      steel('s1000', '1000yd Plate', 'rect', 1000, 126, 8.0, 20, 24),
+      onHill(ranch, 's300', '300yd 8" Gong', 'circle', 300, -20, 2.6, 8),
+      onHill(ranch, 's400', '400yd 10" Gong', 'circle', 400, -38, 2.6, 10),
+      onHill(ranch, 's500', '500yd 12" Gong', 'circle', 500, 14, 2.6, 12),
+      onHill(ranch, 's650', '650yd 2/3 IPSC', 'ipsc', 650, 50, 2.6, 12, 20),
+      onHill(ranch, 's800', '800yd IPSC', 'ipsc', 800, -52, 2.6, 18, 30),
+      onHill(ranch, 's1000', '1000yd Plate', 'rect', 1000, 110, 2.6, 20, 24),
     ],
   },
   {
-    id: 'prs-timed', name: 'PRS Ladder (90 s)', ...longRange,
+    id: 'prs-timed', name: 'PRS Ladder (90 s)', ...longRange, terrain: desert,
     desc: 'Hit five targets from near to far, switching sides each time.',
     course: { par: 90, best: 'time' },
     targets: [
-      steel('t300', '300yd IPSC', 'ipsc', 300, -27, 2.0, 10, 16),
-      steel('t400', '400yd 10" Gong', 'circle', 400, 24, 2.6, 10),
-      steel('t550', '550yd 12" Plate', 'rect', 550, -25, 3.6, 12, 16),
-      steel('t700', '700yd IPSC', 'ipsc', 700, 63, 5.0, 15, 24),
-      steel('t850', '850yd 18" Gong', 'circle', 850, -115, 6.8, 18),
+      onHill(desert, 't300', '300yd IPSC', 'ipsc', 300, -27, 2.8, 10, 16),
+      onHill(desert, 't400', '400yd 10" Gong', 'circle', 400, 24, 2.8, 10),
+      onHill(desert, 't550', '550yd 12" Plate', 'rect', 550, -25, 2.8, 12, 16),
+      onHill(desert, 't700', '700yd IPSC', 'ipsc', 700, 63, 2.8, 15, 24),
+      onHill(desert, 't850', '850yd 18" Gong', 'circle', 850, -105, 2.8, 18),
     ],
   },
   {
-    id: 'troop-line', name: 'Troop Line, Out and Back (150 s)', ...longRange,
+    id: 'troop-line', name: 'Troop Line, Out and Back (150 s)', ...longRange, terrain: lane,
     desc: 'Same-size targets every 100 yards. Hit each one going out to 700, then again coming back.',
     course: { order: ['l300', 'l400', 'l500', 'l600', 'l700', 'l600', 'l500', 'l400', 'l300'], par: 150, best: 'time' },
     targets: [300, 400, 500, 600, 700].map((yd, i) =>
-      steel(`l${yd}`, `${yd}yd 2/3 IPSC`, 'ipsc', yd, (i * 14 - 28) * yd * 0.003, 2 + i * 0.7, 12, 20)),
+      onHill(lane, `l${yd}`, `${yd}yd 2/3 IPSC`, 'ipsc', yd, (i * 14 - 28) * yd * 0.003, 2.6, 12, 20)),
   },
   {
-    id: 'kyl', name: 'Know Your Limits (300 yd)', ...longRange,
+    id: 'kyl', name: 'Know Your Limits (300 yd)', ...longRange, terrain: quarry,
     desc: 'Plates from 12 down to 4 inches. Work toward the smallest; the first miss ends your run.',
     course: { missEnds: true, best: 'hits' },
     targets: [12, 10, 8, 6, 4].map((d, i) =>
-      steel(`k${d}`, `${d}" Plate`, 'circle', 300, i * 7 - 14, 3, d, d, { sign: i === 0, stand: 'post' })),
+      onHill(quarry, `k${d}`, `${d}" Plate`, 'circle', 300, i * 7 - 14, 3, d, d, { sign: i === 0, stand: 'post' })),
   },
   {
-    id: 'unknown', name: 'Unknown Distance (350–900 yd)', ...longRange,
+    id: 'unknown', name: 'Unknown Distance (350–900 yd)', ...longRange, terrain: prairie,
     desc: 'You know each target\'s size but not how far it is. Measure it with your reticle: yards = height in inches × 27.8 ÷ mils. Distances change every time.',
     course: { order: 'any', best: 'time' }, randomYd: [350, 900],
     targets: [
@@ -88,32 +88,32 @@ export const STAGES = [
     ].map(t => ({ ...t, sign: false })),
   },
   {
-    id: 'wind', name: 'Shifting Wind (10 shots)', ...longRange,
+    id: 'wind', name: 'Shifting Wind (10 shots)', ...longRange, terrain: grassland,
     desc: 'The crosswind keeps changing and the numbers are hidden. Read the flags: they droop in light wind and stand out from about 12 mph.',
     course: { order: 'any', need: 99, shots: 10, best: 'hits' },
     windShift: { mph: [2, 14], everySec: [10, 20] },
     targets: [
-      steel('w400', '400yd 12" Plate', 'rect', 400, -30, 2.6, 12),
-      steel('w600', '600yd 18" Plate', 'rect', 600, 0, 4.0, 18),
-      steel('w800', '800yd 24" Plate', 'rect', 800, 60, 5.6, 24),
+      onHill(grassland, 'w400', '400yd 12" Plate', 'rect', 400, -30, 3, 12),
+      onHill(grassland, 'w600', '600yd 18" Plate', 'rect', 600, 0, 3, 18),
+      onHill(grassland, 'w800', '800yd 24" Plate', 'rect', 800, 60, 3, 24),
     ],
   },
   {
-    id: 'elr', name: 'Extreme Long Range (1000–1500 yd)', ...longRange, loadClass: 'magnum',
+    id: 'elr', name: 'Extreme Long Range (1000–1500 yd)', ...longRange, terrain: basin, loadClass: 'magnum',
     desc: 'Big steel, very far out, with a magnum load. Expect flight times of two seconds and more.',
     targets: [
-      steel('e1000', '1000yd 20" Gong', 'circle', 1000, -105, 7, 20),
-      steel('e1150', '1150yd 24" Plate', 'rect', 1150, -38, 7.5, 24),
-      steel('e1300', '1300yd 30" Plate', 'rect', 1300, 43, 8, 30),
-      steel('e1500', '1500yd 36" Plate', 'rect', 1500, 150, 9, 36),
+      onHill(basin, 'e1000', '1000yd 20" Gong', 'circle', 1000, -105, 4, 20),
+      onHill(basin, 'e1150', '1150yd 24" Plate', 'rect', 1150, -38, 4, 24),
+      onHill(basin, 'e1300', '1300yd 30" Plate', 'rect', 1300, 43, 4, 30),
+      onHill(basin, 'e1500', '1500yd 36" Plate', 'rect', 1500, 150, 4, 36),
     ],
   },
   {
-    id: 'mover-400', name: 'Movers (400 and 600 yd)', ...longRange,
+    id: 'mover-400', name: 'Movers (400 and 600 yd)', ...longRange, terrain: snowfield,
     desc: 'Two targets at walking pace. Lead them, or wait at one end.',
     targets: [
-      steel('m400', '400yd Mover (4 mph)', 'ipsc', 400, -18, 2.5, 18, 24, { mover: { spanFt: 14, speedMph: 4 } }),
-      steel('m600', '600yd Mover (5 mph)', 'ipsc', 600, 27, 4.5, 18, 28, { mover: { spanFt: 20, speedMph: 5 } }),
+      onHill(snowfield, 'm400', '400yd Mover (4 mph)', 'ipsc', 400, -18, 2.7, 18, 24, { paint: '#e8622c', mover: { spanFt: 14, speedMph: 4 } }),
+      onHill(snowfield, 'm600', '600yd Mover (5 mph)', 'ipsc', 600, 27, 2.7, 18, 28, { paint: '#e8622c', mover: { spanFt: 20, speedMph: 5 } }),
     ],
   },
   {
@@ -154,74 +154,74 @@ export const STAGES = [
     ],
   },
   {
-    id: 'plate-rack', name: 'Plate Rack (15 yd)', ...pistol, bayYd: 22,
+    id: 'plate-rack', name: 'Plate Rack (15 yd)', ...pistol, terrain: TERRAINS.plateBay, maxYd: 20,
     desc: 'Knock down six 8-inch plates in any order, as fast as you can.',
     course: { order: 'any', par: 15, delay: [1.5, 4], best: 'time' },
     targets: [0, 1, 2, 3, 4, 5].map(i =>
-      steel(`pr${i + 1}`, `Plate ${i + 1}`, 'circle', 15, i - 2.5, 5.2, 8, 8, { ...bay, falls: true })),
+      steel(`pr${i + 1}`, `Plate ${i + 1}`, 'circle', 15, i - 2.5, 5.2, 8, 8, { ...bay, stand: 'none', falls: true })),
   },
   {
-    id: 'first-shot', name: 'First Shot (12 yd, 5 rounds)', ...pistol, bayYd: 20,
+    id: 'first-shot', name: 'First Shot (12 yd, 5 rounds)', ...pistol, terrain: TERRAINS.gravelBay, maxYd: 18,
     desc: 'One shot per beep, two seconds each time. Start from low ready; the wait is random.',
     course: { shots: 1, par: 2, delay: [2, 5], reps: 5, best: 'points' },
     targets: [cardboard('fs', 'Target', 12, 0, 5.25)],
   },
   {
-    id: 'bill-drill', name: 'Bill Drill (12 yd, 6 shots)', ...pistol, bayYd: 20,
+    id: 'bill-drill', name: 'Bill Drill (12 yd, 6 shots)', ...pistol, terrain: TERRAINS.timberBay, maxYd: 18,
     desc: 'Six shots into the center of one target. Go only as fast as you can keep them in the A zone.',
     course: { need: 6, shots: 6, par: 10, delay: [1.5, 4], best: 'points' },
     targets: [cardboard('bd', 'Target', 12, 0, 5.25)],
   },
   {
-    id: 'transitions', name: 'Three-Target Transitions (15 yd)', ...pistol, bayYd: 22,
+    id: 'transitions', name: 'Three-Target Transitions (15 yd)', ...pistol, terrain: TERRAINS.panelBay, maxYd: 19,
     desc: 'Two hits on each of three targets, in any order.',
     course: { order: 'any', need: 2, par: 15, delay: [1.5, 4], best: 'time' },
     targets: [cardboard('tt1', 'Left', 15, -2.7, 5.2), cardboard('tt2', 'Center', 15, 0, 5.2), cardboard('tt3', 'Right', 15, 2.7, 5.2)],
   },
   {
-    id: 'ten-dots', name: 'Ten Dots (5 yd)', ...pistol, bayYd: 12,
+    id: 'ten-dots', name: 'Ten Dots (5 yd)', ...pistol, terrain: TERRAINS.dotRange, maxYd: 11,
     desc: 'One careful shot at each 2-inch dot, in order. No time limit. Up close, shots land a little below the sights.',
     course: { advance: 'shot', best: 'hits' },
     targets: dotGrid('pd', 5, 2, 0.5, 0.45, 5.08),
   },
   {
-    id: 'bullseye', name: 'Bullseye (25 yd, 10 shots)', ...pistol, bayYd: 32,
+    id: 'bullseye', name: 'Bullseye (25 yd, 10 shots)', ...pistol, terrain: TERRAINS.bullseyeRange, maxYd: 31,
     desc: 'Ten slow shots at a standard bullseye. A perfect score is 100.',
     course: { need: 10, shots: 10, best: 'points' },
     targets: [paper('b8', 'Bullseye', 'paper', 25, 0, 5.1, 21, 24, { ...bay, rings: B8_RINGS })],
   },
   {
-    id: 'walk-back', name: 'Walk-Back Steel (7–50 yd)', ...pistol, bayYd: 58,
+    id: 'walk-back', name: 'Walk-Back Steel (7–50 yd)', ...pistol, terrain: TERRAINS.street, maxYd: 55,
     desc: 'The same 8-inch plate, farther each time. The first miss ends your run.',
     course: { missEnds: true, best: 'hits' },
     targets: [[7, -1.35], [10, -1.0], [15, -0.3], [20, 0.9], [25, 2.4], [35, 5], [50, 9]].map(([yd, x]) =>
       steel(`wb${yd}`, `${yd}yd Plate`, 'circle', yd, x, 5.1, 8, 8, bay)),
   },
   {
-    id: 'rimfire', name: 'Rimfire Steel and Paper (50–250 yd)', ...rimfire,
+    id: 'rimfire', name: 'Rimfire Steel and Paper (50–250 yd)', ...rimfire, terrain: farm,
     desc: 'Open practice with a .22, from paper at 50 out to steel at 250.',
     targets: [
-      paper('r50', '50yd Paper', 'paper', 50, -5.5, 1.5, 8),
-      steel('r100', '100yd 4" Gong', 'circle', 100, -4.5, 1.6, 4),
-      steel('r150', '150yd 6" Gong', 'circle', 150, 0, 1.8, 6),
-      steel('r200', '200yd 8" Gong', 'circle', 200, 9, 2.3, 8),
-      steel('r250', '250yd IPSC', 'ipsc', 250, 23, 3.0, 10, 16),
+      onHill(farm, 'r50', '50yd Paper', 'paper', 50, -5.5, 1.5, 8, 8, { kind: 'paper' }),
+      onHill(farm, 'r100', '100yd 4" Gong', 'circle', 100, -4.5, 1.8, 4),
+      onHill(farm, 'r150', '150yd 6" Gong', 'circle', 150, 0, 1.8, 6),
+      onHill(farm, 'r200', '200yd 8" Gong', 'circle', 200, 9, 1.8, 8),
+      onHill(farm, 'r250', '250yd IPSC', 'ipsc', 250, 23, 1.8, 10, 16),
     ],
   },
   {
-    id: 'rimfire-match', name: 'Rimfire Match (120 s)', ...rimfire,
+    id: 'rimfire-match', name: 'Rimfire Match (120 s)', ...rimfire, terrain: creek,
     desc: 'Two hits on each of five small targets, near to far.',
     course: { need: 2, par: 120, best: 'time' },
     targets: [
-      steel('q50', '50yd 2" Plate', 'circle', 50, -5, 1.6, 2),
-      steel('q75', '75yd 3" Plate', 'circle', 75, 5, 1.6, 3),
-      steel('q100', '100yd 4" Plate', 'circle', 100, -4.5, 1.7, 4),
-      steel('q125', '125yd 5" Plate', 'circle', 125, 3, 1.8, 5),
-      steel('q150', '150yd 6" Plate', 'circle', 150, 14, 2.0, 6),
+      onHill(creek, 'q50', '50yd 2" Plate', 'circle', 50, -5, 1.6, 2),
+      onHill(creek, 'q75', '75yd 3" Plate', 'circle', 75, 5, 1.6, 3),
+      onHill(creek, 'q100', '100yd 4" Plate', 'circle', 100, -4.5, 1.6, 4),
+      onHill(creek, 'q125', '125yd 5" Plate', 'circle', 125, 3, 1.6, 5),
+      onHill(creek, 'q150', '150yd 6" Plate', 'circle', 150, 14, 1.6, 6),
     ],
   },
   {
-    id: 'zero-paper', name: 'Group Paper (100 and 200 yd)', group: 'Groups', eyeFt: PRONE_EYE_FT, loadClass: 'rifle',
+    id: 'zero-paper', name: 'Group Paper (100 and 200 yd)', group: 'Groups', eyeFt: PRONE_EYE_FT, loadClass: 'rifle', terrain: TERRAINS.plain,
     desc: 'Shoot groups and read their size in the Log tab.',
     targets: [
       paper('p100', '100yd Grid Paper', 'paper', 100, -3, 1.5, 12),
@@ -229,12 +229,21 @@ export const STAGES = [
     ],
   },
   {
-    id: 'dots-100', name: 'Dot Drill (100 yd, 10 shots)', group: 'Groups', eyeFt: PRONE_EYE_FT, loadClass: 'rifle',
+    id: 'dots-100', name: 'Dot Drill (100 yd, 10 shots)', group: 'Groups', eyeFt: PRONE_EYE_FT, loadClass: 'rifle', terrain: TERRAINS.dotBoard,
     desc: 'One shot at each 2-inch dot, in order. No sighters and no time limit.',
     course: { advance: 'shot', best: 'hits' },
     targets: dotGrid('rd', 100, 2, 1.6, 1.4, 1.9),
   },
 ];
+
+/** A copy of a stage's targets to put on the range. On unknown-distance stages, each gets a new random distance. */
+export function layOut(stage, rand = Math.random) {
+  return stage.targets.map(t => {
+    if (!stage.randomYd) return { ...t };
+    const [min, max] = stage.randomYd, yd = Math.round((min + rand() * (max - min)) / 5) * 5, xFt = (t.xFt * yd) / t.yd;
+    return { ...t, yd, xFt, yFt: visibleHeight(stage.terrain, xFt, yd, t.heightIn, 3.5, stage.eyeFt), hidden: true };
+  });
+}
 
 /** Angles in mrad from the center of the screen to the target's edges. */
 export function angularBox(t, eyeFt) {
