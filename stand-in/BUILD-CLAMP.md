@@ -2,6 +2,7 @@
 
 Status 2026-12-26: first design, checked in CAD, **not printed yet**. A small vise that holds the phone under an airsoft gun,
 a toy blaster, a length of pipe or anything else you can aim. It works by itself; the click module and the props are not needed.
+If the object has a Picatinny rail or M-LOK slot, the lighter mounts in `BUILD-MOUNTS.md` suit it better.
 
 ![Clamp on a 30 mm bar](cad/clamp.png)
 

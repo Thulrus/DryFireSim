@@ -23,7 +23,8 @@ is ideal.
 ## Safety rules (must hold)
 
 1. It can never be a firearm: no barrel, bore, chamber, magazine well, firing pin or any tube along the aiming line.
-   Nothing may hold a cartridge or accept a firearm part. A standard accessory rail for a sight is the one exception.
+   Nothing may hold a cartridge or accept a firearm part. The exceptions, agreed with the owner, are a standard rail for sights and
+   standard mounts for a fore grip or pistol grip. The receiver stays solid: no room for a trigger group, bolt or magazine.
 2. It must be obviously not a gun at a glance: open, skeletal shape and bright filament (orange, yellow or blue).
    Do not copy a real model's outline.
 3. No sharp edges or pinch points. The spring and hammer sit inside a closed cover.
@@ -45,7 +46,7 @@ hard anvil. When the trigger is released, its tip flexes or pivots back past the
 | Loudness | far louder than handling noise at the phone | the app needs 4x the room's usual peaks *(app)* |
 | Start of sound | sudden, no scraping or creaking before it | must be 5x the level of the 25 ms before it *(app)* |
 | End of sound | below 18% of its peak within 40 ms, no ringing or rattle | longer sounds are rejected *(app)* |
-| **Trigger reset** | **silent if possible, under 20% of the click's peak** | training teaches the app to ignore the reset, but only if it sounds different from the strike; untrained, a loud reset more than 0.32 s later counts as a second shot *(app)* |
+| **Trigger reset** | **silent if possible, under 20% of the click's peak** | training teaches the app the strike, and the reset is ignored only if it sounds different; untrained, a loud reset more than 0.32 s later counts as a second shot *(app)* |
 | Release to strike | under 10 ms | keeps the 30 ms look-back valid *(app)* |
 | Moving mass | under 5 g, striking along the aiming line | less jolt to the aim |
 | Repeatability | same sound every time | the app is trained on four pulls |
@@ -103,7 +104,7 @@ the grip for optional weight (washers or coins).
 | Cheek rest | adjustable height, so the eye lines up with the sights |
 | Support-hand grip | behind the phone, clear of the camera |
 | Bridge | one part up to 210 mm long, with phone cradle, sights and rail |
-| Sight rail | short Picatinny (MIL-STD-1913) section for a red dot; many scopes cannot focus at 3 m |
+| Sight rail | at least 150 mm of solid Picatinny (MIL-STD-1913), for rings, a red dot or a one-piece mount; many scopes cannot focus at 3 m |
 | Printed parts | about 8, plus the click module |
 
 - Join the long sections with keyed joints and through-bolts, not glue.

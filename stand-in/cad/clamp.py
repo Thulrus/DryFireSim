@@ -32,8 +32,7 @@ prism_y('Vise', [(-62, 54), (OUTER, 54), (OUTER, FLOOR + 46), (OUTER - 3, FLOOR 
                  (FIX + 5, FLOOR), (FIX, FLOOR + 5)] + vee(FIX, -1) + [(FIX, TOP - 1), (FIX - 1, TOP), (FIX - 12, TOP), (FIX - 15, TOP - 3), (FIX - 15, FLOOR), (-62, FLOOR)], BACK, FRONT - BACK, body='Body')
 box('Column', (-COLW, COLW), COL, (-39, 55), body='Body')
 upper_pads(UP, 55, body='Body')
-for nm, x in (('left', -PADS[1]), ('right', PADS[0])):      # 45 degrees under each pad, because the body prints on its back
-    y = YC - GO - LIP; prism(f'Pad support {nm}', [(y - GD - 1, 54), (y, UP - GD), (y + .5, UP - GD), (y + .5, 55), (y - GD - 1, 55)], x, PADS[1] - PADS[0], 'join', 'Body')
+pad_supports(UP, 'Body')
 clamp_slot(-50, 15, body='Body')
 box('Jaw ridge', (FIX - 2, ARM - JT - 1.5), (BACK, BACK + LIPW), (FLOOR - 1, FLOOR + LIPH), body='Body')
 box('Nut slot', (ARM + 4, ARM + 4 + NUTL + 2*CL), (AX[0] - NUTW/2 - CL, FRONT + 1), (AX[1] - NUTW/2 - CL, AX[1] + NUTW/2 + CL), 'cut', 'Body')
