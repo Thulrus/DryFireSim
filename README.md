@@ -45,6 +45,7 @@ Both screens stay on while you practice, if the browser allows it, and say so if
 
 ## Stages
 - **Long range:** known-distance steel, PRS ladder, troop line, Know Your Limits, unknown distance, shifting wind, extreme long range, movers
+- **Hills and valleys:** hillside steel, a valley overlook and a timed canyon run, with targets above and below you
 - **Pistol:** plate rack, First Shot, Bill Drill, three-target transitions, ten dots, bullseye, walk-back steel
 - **Rimfire:** open practice and a timed match
 - **Groups:** group paper and a dot drill

@@ -2,11 +2,27 @@
 // Coordinate convention: right-handed, camera at origin looking along -Z, +X right, +Y up, units = FEET.
 import * as THREE from '../../vendor/three.module.js';
 import { YD_TO_FT } from '../core/ballistics.js';
-import { BERMS } from './terrain.js';
+import { BERMS, groundFt, scatter } from './terrain.js';
 import { PRONE_EYE_FT, USPSA_OUTLINE, USPSA_ZONES } from './targets.js';
 
 // The sun only grazes plate faces, so they need some brightness of their own to show at long range.
 const STEEL_GLOW = 0x909090;
+const FLAT_SKY = '#9ab6cf';
+
+/** Empty a group and free what its meshes used. */
+function disposeChildren(group) {
+  for (const ch of [...group.children]) {
+    group.remove(ch);
+    ch.traverse(obj => {
+      if (obj.isInstancedMesh) obj.dispose();
+      if (obj.geometry) obj.geometry.dispose();
+      if (obj.material) {
+        if (obj.material.map) obj.material.map.dispose();
+        obj.material.dispose();
+      }
+    });
+  }
+}
 
 function makePaperTexture(widthIn, heightIn) {
   const c = document.createElement('canvas');
@@ -161,7 +177,7 @@ export class RangeScene {
     this.renderer.toneMappingExposure = 1.05;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#9ab6cf');
+    this.scene.background = new THREE.Color(FLAT_SKY);
     this.scene.fog = new THREE.FogExp2('#b9c6cf', 0.00018);
 
     // Camera sits at the shooter's eye, looking along -Z. setView() moves it for each stage.
@@ -177,6 +193,11 @@ export class RangeScene {
 
     this.targetMeshes = new Map(); // id -> { target, group, pivot, plate, marks: [], baseX, phase }
     this.flags = [];
+    this.terrain = null; // hilly ground of the current stage, or null for the flat range
+    this.flatGroup = new THREE.Group();
+    this.hillGroup = new THREE.Group();
+    this.sceneryGroup = new THREE.Group();
+    this.scene.add(this.flatGroup, this.hillGroup, this.sceneryGroup);
     this.traces = [];
     this.puffs = [];
     this.time = 0;
@@ -202,7 +223,7 @@ export class RangeScene {
     const ground = new THREE.Mesh(groundGeo, groundMat);
     ground.rotation.x = -Math.PI / 2;
     ground.position.set(0, 0, -4000);
-    this.scene.add(ground);
+    this.flatGroup.add(ground);
 
     // Subtle distance lane stripes every 100 yd up to 1200 yd
     const bermMat = new THREE.MeshStandardMaterial({ color: '#9c8364', roughness: 0.98 });
@@ -213,7 +234,7 @@ export class RangeScene {
       const stripe = new THREE.Mesh(new THREE.PlaneGeometry(500, 2.2), stripeMat);
       stripe.rotation.x = -Math.PI / 2;
       stripe.position.set(0, 0.05, z);
-      this.scene.add(stripe);
+      this.flatGroup.add(stripe);
 
       // Wind flags alternating sides every 200 yd
       if (yd % 200 === 0) {
@@ -231,7 +252,7 @@ export class RangeScene {
           const flag = new THREE.Mesh(flagGeo, flagMat);
           flag.position.set(side * (24 + yd * 0.025), 9.2, z);
           this.scene.add(flag);
-          this.flags.push({ mesh: flag, phase: yd * 0.01 + side });
+          this.flags.push({ mesh: flag, pole, phase: yd * 0.01 + side });
         }
       }
     }
@@ -240,7 +261,7 @@ export class RangeScene {
       const h = b.topFt + 1; // sunk 1 ft into the ground
       const berm = new THREE.Mesh(new THREE.BoxGeometry(b.widthFt, h, b.depthFt), b.topFt > 10 ? backstopMat : bermMat);
       berm.position.set(0, b.topFt - h / 2, b.zFt);
-      this.scene.add(berm);
+      this.flatGroup.add(berm);
     }
 
     // Pistol bay wall. It is 60 ft tall but mostly sunk, so its top always sits at the same place on screen.
@@ -271,13 +292,87 @@ export class RangeScene {
     this.renderer.setSize(widthPx, heightPx, false);
   }
 
-  /** Eye height for this stage, and an optional dirt wall close behind the targets (pistol bay). */
-  setView(eyeFt, bayYd = 0) {
+  /** Eye height for this stage, an optional dirt wall close behind the targets (pistol bay), and optional hills. */
+  setView(eyeFt, bayYd = 0, terrain = null) {
+    this.setTerrain(terrain);
     this.eyeFt = eyeFt;
     this.camera.position.y = eyeFt;
     this.setViewAngles(this.camYaw, this.camPitch);
     this.bay.visible = bayYd > 0;
     if (bayYd > 0) this.bay.position.set(0, eyeFt + bayYd * 3 * 0.045 - 30, -bayYd * 3 - 3);
+  }
+
+  /** Swap the flat range for hills, or back. Trees and rocks are placed later, by loadTargets(). */
+  setTerrain(terrain) {
+    if (terrain === this.terrain) return;
+    this.terrain = terrain;
+    this.flatGroup.visible = !terrain;
+    this.scene.background.set(terrain ? terrain.look.sky : FLAT_SKY);
+    disposeChildren(this.hillGroup);
+    for (const f of this.flags) {
+      const { x, z } = f.pole.position, y = groundFt(terrain, x, z);
+      f.pole.position.y = y + 5;
+      f.mesh.position.y = y + 9.2;
+    }
+    if (!terrain) return;
+
+    // Rows every 12 ft out to 1600 yd, then sparse. Columns are closest together near the middle and fan out with distance.
+    const rows = [], cols = 140;
+    for (let d = -60; d < 9000; d += d < 4800 ? 12 : 300) rows.push(d);
+    const pos = [], color = [], index = [];
+    const low = new THREE.Color(terrain.look.low), high = new THREE.Color(terrain.look.high), c = new THREE.Color();
+    const heights = terrain.profile.map(p => p[1]), bottom = Math.min(...heights), span = Math.max(...heights) - bottom;
+    rows.forEach((d, r) => {
+      for (let i = 0; i <= cols; i++) {
+        const u = (i / cols) * 2 - 1, x = (0.25 * u + 0.75 * u ** 3) * (150 + Math.max(0, d) * 1.2), y = groundFt(terrain, x, -d);
+        const patch = 0.5 + 0.5 * Math.sin(x / 23 + d / 61) * Math.sin(d / 97 - x / 47);
+        c.copy(low).lerp(high, Math.min(1, ((y - bottom) / span) * 0.65 + patch * 0.35)).multiplyScalar(0.9 + 0.2 * Math.abs(Math.sin(i * 12.9 + r * 78.2)));
+        pos.push(x, y, -d);
+        color.push(c.r, c.g, c.b);
+        if (r && i) {
+          const b = r * (cols + 1) + i, a = b - cols - 1;
+          index.push(a - 1, a, b, a - 1, b, b - 1);
+        }
+      }
+    });
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(color, 3));
+    geo.setIndex(index);
+    geo.computeVertexNormals();
+    this.hillGroup.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 })));
+
+    if (terrain.waterFt !== undefined) {
+      // Only as long as the low stretch it fills: one huge sheet reaching under the camera was drawn over nearer ground.
+      const wet = terrain.profile.map((p, i) => (p[1] < terrain.waterFt ? i : -1)).filter(i => i >= 0);
+      const near = terrain.profile[wet[0] - 1][0] * YD_TO_FT, far = terrain.profile[wet.at(-1) + 1][0] * YD_TO_FT;
+      const water = new THREE.Mesh(new THREE.PlaneGeometry(6000, far - near, 24, 1), new THREE.MeshBasicMaterial({ color: '#4f7f99' }));
+      water.rotation.x = -Math.PI / 2;
+      water.position.set(0, terrain.waterFt, -(near + far) / 2);
+      this.hillGroup.add(water);
+    }
+  }
+
+  /** Trees and rocks, kept clear of the targets on screen. */
+  placeScenery(targets) {
+    disposeChildren(this.sceneryGroup);
+    if (!this.terrain) return;
+    const items = scatter(this.terrain, targets, this.eyeFt), m = new THREE.Matrix4(), turn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+    const addAll = (kind, geo, color, place) => {
+      const list = items.filter(i => i.kind === kind);
+      const mesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color, roughness: 1, flatShading: true }), list.length);
+      list.forEach((it, n) => {
+        const [lift, w, h] = place(it.size);
+        mesh.setMatrixAt(n, m.compose(new THREE.Vector3(it.xFt, it.yFt + lift, it.zFt), turn.setFromAxisAngle(up, it.turn), new THREE.Vector3(w, h, w)));
+      });
+      mesh.computeBoundingSphere();
+      this.sceneryGroup.add(mesh);
+    };
+    // Unit-size shapes, scaled to each item: trunk, two layers of branches, and rocks sunk partly into the ground.
+    addAll('tree', new THREE.CylinderGeometry(0.03, 0.04, 1, 5), '#4f3b29', s => [s * 0.1, s, s * 0.3]);
+    addAll('tree', new THREE.ConeGeometry(0.22, 1, 7), '#33502f', s => [s * 0.45, s, s * 0.6]);
+    addAll('tree', new THREE.ConeGeometry(0.15, 1, 7), '#3d5c37', s => [s * 0.76, s, s * 0.48]);
+    addAll('rock', new THREE.DodecahedronGeometry(0.6), this.terrain.look.high, s => [0, s, s * 0.8]);
   }
 
   /** Set subtle camera view pan/tilt (for browsing wide stages or following target). */
@@ -318,18 +413,9 @@ export class RangeScene {
   }
 
   loadTargets(targets) {
-    // Clear existing targets
-    while (this.targetGroup.children.length) {
-      const ch = this.targetGroup.children.pop();
-      ch.traverse(obj => {
-        if (obj.geometry) obj.geometry.dispose();
-        if (obj.material) {
-          if (obj.material.map) obj.material.map.dispose();
-          obj.material.dispose();
-        }
-      });
-    }
+    disposeChildren(this.targetGroup);
     this.targetMeshes.clear();
+    this.placeScenery(targets);
 
     const frameMat = new THREE.MeshStandardMaterial({ color: '#383e45', roughness: 0.75, metalness: 0.4 });
     const steelTex = makeSteelTexture();
@@ -340,16 +426,17 @@ export class RangeScene {
       const hFt = t.heightIn / 12;
 
       const group = new THREE.Group();
-      group.position.set(t.xFt, 0, z);
+      const baseY = groundFt(this.terrain, t.xFt, z), aboveFt = t.yFt - baseY;
+      group.position.set(t.xFt, baseY, z);
 
       // Stand: frame with crossbar, single post behind the target, or none
       if (t.stand === 'post') {
-        const postH = t.yFt - hFt * 0.45; // just reaches the target's lower edge
+        const postH = aboveFt - hFt * 0.45; // just reaches the target's lower edge
         const post = new THREE.Mesh(new THREE.BoxGeometry(0.12, postH, 0.08), frameMat);
         post.position.set(0, postH * 0.5, -0.12);
         group.add(post);
       } else if (t.stand !== 'none') {
-        const legH = t.yFt + hFt * 0.55;
+        const legH = aboveFt + hFt * 0.55;
         for (const side of [-1, 1]) {
           const leg = new THREE.Mesh(new THREE.BoxGeometry(0.16, legH, 0.16), frameMat);
           leg.position.set(side * (wFt * 0.5 + 0.35), legH * 0.5, 0);
@@ -362,7 +449,7 @@ export class RangeScene {
 
       // Pivot at crossbar for realistic swing on hit
       const pivot = new THREE.Group();
-      pivot.position.set(0, t.yFt, 0);
+      pivot.position.set(0, aboveFt, 0);
 
       let geo;
       if (t.shape === 'circle') {
@@ -398,7 +485,7 @@ export class RangeScene {
           new THREE.PlaneGeometry(Math.max(1.1, t.yd * 0.0022), Math.max(0.55, t.yd * 0.0011)),
           new THREE.MeshBasicMaterial({ map: makeYardSignTexture(t.yd) }),
         );
-        sign.position.set(wFt * 0.5 + 0.95, Math.max(0.7, t.yFt - hFt * 0.45), 0.12);
+        sign.position.set(wFt * 0.5 + 0.95, Math.max(0.7, aboveFt - hFt * 0.45), 0.12);
         group.add(sign);
       }
 
@@ -493,7 +580,7 @@ export class RangeScene {
       new THREE.SphereGeometry(r, 10, 8),
       new THREE.MeshBasicMaterial({ color: isHit ? '#ffd580' : '#d6c3a1', transparent: true, opacity: isHit ? 0.85 : 0.65 }),
     );
-    mesh.position.set(xFt, Math.max(0.2, yFt), zFt);
+    mesh.position.set(xFt, Math.max(groundFt(this.terrain, xFt, zFt) + 0.3, yFt), zFt);
     this.fxGroup.add(mesh);
     this.puffs.push({ mesh, age: 0, life: isHit ? 0.35 : 1.1, isHit });
   }

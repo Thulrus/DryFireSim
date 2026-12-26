@@ -39,18 +39,20 @@ owner's machine after changing `trigger.js`.
 - `js/phone/app.js`: phone UI. `js/phone/trigger.js`: `TriggerDetector`, the microphone click detector.
   `js/phone/mic-worklet.js`: captures audio off the main thread, so camera tracking cannot cause gaps.
 - `js/range/app.js`: PC UI, modes, setup steps, shots, log. `scene.js`: three.js range. `targets.js`: stage
-  list, hit tests and scoring. `course.js`: rules and timer for scored stages (no DOM, unit tested). `terrain.js`: berms and line of sight. `sound.js`: synthesized sounds.
+  list, hit tests and scoring. `course.js`: rules and timer for scored stages (no DOM, unit tested). `terrain.js`: hills (`TERRAINS`), berms, trees and rocks, line of sight. `sound.js`: synthesized sounds.
 - `test/synthcam.js`: simulated camera images with known true aim. `test/reference-trajectories.json`: four loads.
 - `vendor/`: three.js 0.188.0, PeerJS 1.5.5, qrcode-generator 2.0.4 (all MIT). `three.module.js` needs
   `three.core.js` beside it.
-- `stand-in/`: 3D-printed handgun and rifle props. **Read `stand-in/STATUS.md` first** for what is designed, printed and
+- `stand-in/`: 3D-printed handgun and rifle props, and a clamp that holds the phone on any object. **Read `stand-in/STATUS.md` first** for what is designed, printed and
   waiting. `stand-in/DESIGN-BRIEF.md` quotes the limits in `trigger.js`, so update it if those change.
 
 ## Behaviour to preserve
 
 - **Phone Mode means a real rifle.** `setMode('phone')` refuses until the safety check is confirmed. Clicks from
   the phone never fire at the mouse cursor.
-- **No berm may hide a target**; `test/terrain.test.js` checks this.
+- **No berm, hill, tree or wind flag may hide a target**; `test/terrain.test.js` checks this. Target `yFt` is measured from the
+  ground at the shooter's feet, so on hilly stages set it with `onHill()`. The view stays level: only about 2° up or down
+  fits on screen, so the DOPE card still assumes level fire.
 - **Shooting text is sized from viewing distance** (`--read-px`), and everything on screen stays inside the
   marker safe rectangle (`--safe-*`). The open panel covers three markers, so zeroing and timed stages close it.
 - **Both screens must stay on.** Use `KeepAwake`, not the wake lock directly: it asks again after the page was hidden or the

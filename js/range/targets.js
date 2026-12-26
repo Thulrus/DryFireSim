@@ -5,8 +5,10 @@
 //   bayYd      puts a dirt wall close behind the targets
 //   windShift  {mph: [min, max], everySec: [min, max]}: crosswind that changes and is not shown
 //   randomYd   [min, max]: targets get random distances, hidden until hit
+//   terrain    hilly ground from terrain.js, used instead of the flat range. Give target heights with onHill().
+import { PRONE_EYE_FT, TERRAINS, groundFt } from './terrain.js';
 
-export const PRONE_EYE_FT = 1.5;
+export { PRONE_EYE_FT };
 export const STANDING_EYE_FT = 5;
 
 const steel = (id, label, shape, yd, xFt, yFt, widthIn, heightIn = widthIn, extra = {}) =>
@@ -27,6 +29,12 @@ const dotGrid = (prefix, yd, diaIn, stepXFt, stepYFt, midYFt, extra = {}) => Arr
 const pistol = { group: 'Pistol', eyeFt: STANDING_EYE_FT, loadClass: 'pistol' };
 const longRange = { group: 'Long range', eyeFt: PRONE_EYE_FT, loadClass: 'rifle' };
 const rimfire = { group: 'Rimfire', eyeFt: PRONE_EYE_FT, loadClass: 'rimfire' };
+
+/** Steel whose center is aboveFt over the ground where it stands. */
+const onHill = (terrain, id, label, shape, yd, xFt, aboveFt, widthIn, heightIn) =>
+  steel(id, label, shape, yd, xFt, groundFt(terrain, xFt, -yd * 3) + aboveFt, widthIn, heightIn);
+const hills = { group: 'Hills and valleys', eyeFt: PRONE_EYE_FT, loadClass: 'rifle' };
+const { hillside, valley, canyon } = TERRAINS;
 
 export const STAGES = [
   {
@@ -106,6 +114,43 @@ export const STAGES = [
     targets: [
       steel('m400', '400yd Mover (4 mph)', 'ipsc', 400, -18, 2.5, 18, 24, { mover: { spanFt: 14, speedMph: 4 } }),
       steel('m600', '600yd Mover (5 mph)', 'ipsc', 600, 27, 4.5, 18, 28, { mover: { spanFt: 20, speedMph: 5 } }),
+    ],
+  },
+  {
+    id: 'hillside', name: 'Hillside Steel (250–700 yd)', ...hills, terrain: hillside,
+    desc: 'Steel climbing a wooded hillside, each one higher than the last. Shoot in any order.',
+    targets: [
+      onHill(hillside, 'h250', '250yd 8" Gong', 'circle', 250, -14, 2.5, 8),
+      onHill(hillside, 'h350', '350yd 10" Gong', 'circle', 350, 45, 2.5, 10),
+      onHill(hillside, 'h425', '425yd 12" Plate', 'rect', 425, -62, 2.5, 12),
+      onHill(hillside, 'h500', '500yd 2/3 IPSC', 'ipsc', 500, 10, 3, 12, 20),
+      onHill(hillside, 'h600', '600yd 18" Gong', 'circle', 600, 95, 3, 18),
+      onHill(hillside, 'h700', '700yd IPSC', 'ipsc', 700, -70, 3, 18, 30),
+    ],
+  },
+  {
+    id: 'valley', name: 'Valley Overlook (350–1200 yd)', ...hills, terrain: valley,
+    desc: 'Shoot down from a ridge into a river valley, then across to the far slope.',
+    targets: [
+      onHill(valley, 'v350', '350yd 10" Gong', 'circle', 350, -40, 2.5, 10),
+      onHill(valley, 'v450', '450yd 12" Plate', 'rect', 450, 48, 2.5, 12),
+      onHill(valley, 'v600', '600yd 2/3 IPSC', 'ipsc', 600, -20, 3, 12, 20),
+      onHill(valley, 'v800', '800yd IPSC', 'ipsc', 800, 110, 3.5, 18, 30),
+      onHill(valley, 'v1000', '1000yd 24" Gong', 'circle', 1000, -120, 4, 24),
+      onHill(valley, 'v1200', '1200yd 30" Plate', 'rect', 1200, 60, 4, 30),
+    ],
+  },
+  {
+    id: 'canyon', name: 'Canyon Run (150 s)', ...hills, terrain: canyon,
+    desc: 'Six targets on the canyon floor and high on both walls. Hit them in order, switching between low and high.',
+    course: { par: 150, best: 'time' },
+    targets: [
+      onHill(canyon, 'c250', '250yd Floor', 'circle', 250, 18, 2.5, 10),
+      onHill(canyon, 'c400', '400yd Left Wall', 'rect', 400, -76, 2.5, 12),
+      onHill(canyon, 'c375', '375yd Floor', 'circle', 375, -22, 2.5, 12),
+      onHill(canyon, 'c475', '475yd Right Wall', 'ipsc', 475, 92, 3, 12, 20),
+      onHill(canyon, 'c550', '550yd Floor', 'ipsc', 550, 20, 3, 12, 20),
+      onHill(canyon, 'c775', '775yd Head Wall', 'circle', 775, -18, 3.5, 20),
     ],
   },
   {

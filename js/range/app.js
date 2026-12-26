@@ -7,6 +7,7 @@ import { qrcode } from '../../vendor/qrcode.mjs';
 import { RangeScene } from './scene.js';
 import { RangeAudio } from './sound.js';
 import { angularBox, hitTestTarget, scoreHit, STAGES, USPSA_OUTLINE, USPSA_ZONES } from './targets.js';
+import { visibleHeight } from './terrain.js';
 import { Course } from './course.js';
 import { KeepAwake } from '../core/keep-awake.js';
 
@@ -708,7 +709,7 @@ function selectStage(stageId) {
   state.settings.stageId = st.id;
   useLoadClass(st.loadClass);
   saveSettings();
-  scene.setView(st.eyeFt, st.bayYd);
+  scene.setView(st.eyeFt, st.bayYd, st.terrain);
   clearMarks();
   updateWind(performance.now());
   placeTargets();
@@ -968,7 +969,7 @@ function fireShot(tShot = performance.now(), source = 'mouse') {
     scene.addDustPuff(worldX, worldY, pos.zFt + 0.2, true);
     if (target.kind === 'steel') audio.playSteelRing(delaySec, Math.max(target.widthIn, target.heightIn), target.yd);
   } else {
-    scene.addDustPuff(worldX, Math.max(0.3, worldY), pos.zFt - 4, false);
+    scene.addDustPuff(worldX, worldY, pos.zFt - 4, false);
     audio.playMissThump(delaySec);
   }
 
@@ -1395,7 +1396,7 @@ function wireEvents() {
       label: `${yd}yd ${widthIn}" ${shape}`,
       kind: shape === 'paper' ? 'paper' : 'steel',
       shape, yd, xFt,
-      yFt: isPistol() ? state.stage.eyeFt : Math.max(1.5, yd * 0.005),
+      yFt: isPistol() ? state.stage.eyeFt : visibleHeight(state.stage.terrain, xFt, yd, heightIn, Math.max(1.5, yd * 0.005), state.stage.eyeFt),
       widthIn, heightIn,
       ...(mover > 0 ? { mover: { spanFt: Math.max(8, yd * 0.03), speedMph: mover } } : {}),
     };

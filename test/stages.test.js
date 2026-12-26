@@ -13,7 +13,8 @@ test('every target fits between the markers and above the readout on a default s
     const yds = st.randomYd || [t.yd];
     for (const yd of yds) {
       const b = angularBox({ ...t, yd, xFt: t.xFt * yd / t.yd }, st.eyeFt);
-      assert.ok(b.left > -85 && b.right < 85 && b.top < 42 && b.bottom > -29, `${st.id}/${t.id} at ${yd}: ${JSON.stringify(b)}`);
+      // Hill targets also stay below the row of status buttons along the top.
+      assert.ok(b.left > -85 && b.right < 85 && b.top < (st.terrain ? 35 : 42) && b.bottom > -29, `${st.id}/${t.id} at ${yd}: ${JSON.stringify(b)}`);
     }
   }
 });
@@ -45,6 +46,11 @@ test('every target can be hit using its dope with the load its stage picks', () 
       const sim = simulateShot(load, atmo, { maxYd: t.yd, aimElevRad: d.dropMrad / 1000, aimWindRad: d.windMrad / 1000, windSpeedMph: 8, windFromDeg: 270, zeroAngleRad });
       const at = sim.atRangeYd(t.yd);
       assert.ok(at && hitTestTarget(t, at.zFt * 12, at.yFt * 12), `${st.id}/${t.id}`);
+
+      // The same dope must work when the target is above or below the shooter, as on the hilly stages.
+      const up = t.yFt - st.eyeFt, tilt = Math.atan(up / (t.yd * 3));
+      const real = simulateShot(load, atmo, { maxYd: t.yd, aimElevRad: tilt + d.dropMrad / 1000, aimWindRad: d.windMrad / 1000, windSpeedMph: 8, windFromDeg: 270, zeroAngleRad }).atRangeYd(t.yd);
+      assert.ok(real && hitTestTarget(t, real.zFt * 12, (real.yFt - up) * 12), `${st.id}/${t.id} at its real height`);
     }
   }
 });
