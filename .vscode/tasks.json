@@ -1,0 +1,103 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Serve HTTP (Mouse Mode)",
+      "type": "shell",
+      "command": "node tools/serve.mjs --http",
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "dryfiresim-server",
+        "pattern": {
+          "regexp": "^$"
+        },
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "^.*",
+          "endsPattern": "DryFireSim HTTP server:"
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      }
+    },
+    {
+      "label": "Serve HTTPS (Phone Sensor)",
+      "type": "shell",
+      "command": "node tools/serve.mjs",
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "dryfiresim-https-server",
+        "pattern": {
+          "regexp": "^$"
+        },
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "^.*",
+          "endsPattern": "DryFireSim HTTPS server:"
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      }
+    },
+    {
+      "label": "Run Tests",
+      "type": "npm",
+      "script": "test",
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared",
+        "clear": true
+      }
+    },
+    {
+      "label": "Run Ballistics Tests",
+      "type": "shell",
+      "command": "node --test test/ballistics.test.js",
+      "group": "test",
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared",
+        "clear": true
+      }
+    },
+    {
+      "label": "Run Tracking Tests",
+      "type": "shell",
+      "command": "node --test test/tracking.test.js",
+      "group": "test",
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared",
+        "clear": true
+      }
+    },
+    {
+      "label": "Syntax Check All JS",
+      "type": "shell",
+      "command": "for f in js/core/*.js js/net/*.js js/phone/*.js js/range/*.js tools/*.mjs; do node --check \"$f\" || exit 1; done && echo \"All JS/MJS syntax OK\"",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared",
+        "clear": true
+      }
+    }
+  ]
+}

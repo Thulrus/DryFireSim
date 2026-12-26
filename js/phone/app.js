@@ -1,0 +1,761 @@
+// Phone sensor client: clean 3-step Setup + edge-to-edge Shoot Screen with floating dock.
+// Processes video & audio locally and sends numbers only to the PC.
+import { buildLayout } from '../core/markers.js';
+import { MarkerTracker } from '../core/detector.js';
+import { LensCalibrator } from '../core/lens.js';
+import { connectClient, normalizePeerId } from '../net/link.js';
+import { TriggerDetector } from './trigger.js';
+
+const $ = id => document.getElementById(id);
+
+const LENS_KEY_PREFIX = 'dryfiresim.lensK1.v1.';
+const RES_KEY = 'dryfiresim.phoneMaxW.v1';
+const DOCK_KEY = 'dryfiresim.phoneDock.v1';
+const VIEW_KEY = 'dryfiresim.phoneViewZoom.v1';
+
+const DOCK_POSITIONS = ['bottom', 'left', 'right'];
+const DOCK_LABELS = { bottom: 'Dock: Bot', left: 'Dock: L', right: 'Dock: R' };
+const VIEW_MODES = [
+  { id: 'fit', label: 'View: Fit', mode: 'fit', zoom: 1.0 },
+  { id: 'fill', label: 'View: Fill', mode: 'cover', zoom: 1.0 },
+  { id: 'z14', label: 'View: 1.4×', mode: 'cover', zoom: 1.4 },
+  { id: 'z18', label: 'View: 1.8×', mode: 'cover', zoom: 1.8 },
+  { id: 'z22', label: 'View: 2.2×', mode: 'cover', zoom: 2.2 },
+];
+
+const state = {
+  link: null,
+  stream: null,
+  track: null,
+  cameras: [],
+  deviceId: '',
+  cameraLabel: '',
+  maxW: parseInt(localStorage.getItem(RES_KEY) || '800', 10) || 800,
+  running: false,
+  camGen: 0,
+  shootMode: false,
+  powerSave: false,
+  showMarkers: true,
+  controlsHidden: false,
+  dockPos: DOCK_POSITIONS.includes(localStorage.getItem(DOCK_KEY)) ? localStorage.getItem(DOCK_KEY) : 'bottom',
+  viewIdx: Math.max(0, VIEW_MODES.findIndex(v => v.id === (localStorage.getItem(VIEW_KEY) || 'fill'))),
+  tracker: new MarkerTracker(),
+  layout: buildLayout(1920, 1080),
+  calibratingLens: false,
+  calibrator: null,
+  lensK1: 0,
+  fps: 0,
+  procMs: 0,
+  frameCount: 0,
+  procSum: 0,
+  fpsLast: performance.now(),
+  wakeLock: null,
+  trigger: null,
+  micEnabled: false,
+  micWanted: false, // what the user last asked for; the mic takes a moment to start
+  lastSendState: '',
+  paired: false,
+  locked: false,
+  pcZeroed: false,
+  pcZeroing: false,
+  zeroSamples: 0,
+  toastTimer: null,
+};
+
+const video = $('video');
+const overlay = $('overlay');
+const viewWrap = $('viewWrap');
+const mediaFit = $('mediaFit');
+const octx = overlay.getContext('2d');
+const work = document.createElement('canvas');
+const wctx = work.getContext('2d', { willReadFrequently: true });
+let grayBuf = null;
+
+function setStatus(el, text, cls = '') {
+  el.textContent = text;
+  el.className = `pill ${cls}`;
+}
+
+/** Non-blocking top-edge toast — never sits in the middle of the target view. */
+function showToast(text, cls = '', holdMs = 2800) {
+  const el = $('shootToast');
+  el.textContent = text;
+  el.className = `show ${cls}`;
+  if (state.toastTimer) { clearTimeout(state.toastTimer); state.toastTimer = null; }
+  if (holdMs > 0) {
+    state.toastTimer = setTimeout(() => { el.classList.remove('show'); }, holdMs);
+  }
+}
+
+function logMsg(text) {
+  $('logLine').textContent = text;
+}
+
+function updateSteps() {
+  $('stepPair').classList.toggle('done', state.paired);
+  $('num1').textContent = state.paired ? '✓' : '1';
+  $('stepCam').classList.toggle('done', state.running && state.locked);
+  $('num2').textContent = state.running && state.locked ? '✓' : '2';
+  $('stepTrig').classList.toggle('done', state.micEnabled);
+  $('num3').textContent = state.micEnabled ? '✓' : '3';
+}
+
+function updateFireLabels() {
+  $('shootFireBtn').textContent = state.pcZeroing
+    ? `Capture Zero (${state.zeroSamples}/3)`
+    : 'Fire / Tap Shot';
+  $('sZeroBtn').textContent = state.pcZeroing ? `Zero ${state.zeroSamples}/3` : 'Zero (3×)';
+  $('sMicBtn').textContent = state.micEnabled ? 'Mic: On' : 'Mic: Off';
+}
+
+function applyDockPos() {
+  const dock = $('shootControls');
+  dock.className = `pos-${state.dockPos}`;
+  $('sDockBtn').textContent = DOCK_LABELS[state.dockPos];
+}
+
+/** Size & scale video+overlay together so markers stay aligned while pushing edge markers out of view. */
+function applyMediaFit() {
+  if (!state.shootMode) {
+    mediaFit.style.width = '100%';
+    mediaFit.style.height = '100%';
+    mediaFit.style.transform = '';
+    return;
+  }
+  const v = VIEW_MODES[state.viewIdx] || VIEW_MODES[1];
+  $('sZoomBtn').textContent = v.label;
+
+  const sw = window.innerWidth, sh = window.innerHeight;
+  const vw = video.videoWidth || 16, vh = video.videoHeight || 9;
+  const vAspect = vw / vh;
+  const sAspect = sw / Math.max(1, sh);
+
+  let bw, bh;
+  if (v.mode === 'cover') {
+    if (sAspect > vAspect) { bw = sw; bh = sw / vAspect; }
+    else { bh = sh; bw = sh * vAspect; }
+  } else {
+    if (sAspect > vAspect) { bh = sh; bw = sh * vAspect; }
+    else { bw = sw; bh = sw / vAspect; }
+  }
+  mediaFit.style.width = `${bw * v.zoom}px`;
+  mediaFit.style.height = `${bh * v.zoom}px`;
+  mediaFit.style.transform = 'translate(-50%, -50%)';
+}
+
+function setControlsHidden(hidden) {
+  state.controlsHidden = hidden;
+  document.body.classList.toggle('controls-hidden', hidden);
+}
+
+function savedLensFor(label) {
+  try {
+    const v = localStorage.getItem(LENS_KEY_PREFIX + (label || 'default'));
+    return v != null ? parseFloat(v) || 0 : 0;
+  } catch { return 0; }
+}
+
+function saveLensFor(label, k1) {
+  try { localStorage.setItem(LENS_KEY_PREFIX + (label || 'default'), String(k1)); } catch {}
+}
+
+async function acquireWakeLock() {
+  try {
+    if ('wakeLock' in navigator && !state.wakeLock) {
+      state.wakeLock = await navigator.wakeLock.request('screen');
+      state.wakeLock.addEventListener('release', () => { state.wakeLock = null; });
+    }
+  } catch {}
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && (state.running || state.shootMode)) acquireWakeLock();
+});
+window.addEventListener('resize', applyMediaFit);
+
+function enterShootMode() {
+  state.shootMode = true;
+  document.body.classList.add('shoot-mode');
+  $('shootViewSlot').appendChild(viewWrap);
+  applyDockPos();
+  applyMediaFit();
+  setControlsHidden(false);
+  acquireWakeLock();
+  try { document.documentElement.requestFullscreen?.()?.catch?.(() => {}); } catch {}
+  if (!state.running) startCamera($('cameraSelect').value);
+  if (state.pcZeroed) showToast('Zeroed & ready', 'ok', 2000);
+  else showToast('Tap Zero (3×) before firing', 'warn', 3500);
+  updateFireLabels();
+}
+
+function exitShootMode() {
+  state.shootMode = false;
+  document.body.classList.remove('shoot-mode', 'power-save', 'controls-hidden');
+  state.controlsHidden = false;
+  $('setupViewSlot').appendChild(viewWrap);
+  applyMediaFit();
+  $('sDimBtn').textContent = 'Dark';
+  state.powerSave = false;
+  try { if (document.fullscreenElement) document.exitFullscreen?.()?.catch?.(() => {}); } catch {}
+}
+
+function togglePowerSave() {
+  state.powerSave = !state.powerSave;
+  document.body.classList.toggle('power-save', state.powerSave);
+  $('sDimBtn').textContent = state.powerSave ? 'Cam' : 'Dark';
+}
+
+function sendHello() {
+  state.link?.send({
+    type: 'hello',
+    info: {
+      w: work.width || 0,
+      h: work.height || 0,
+      cameraLabel: state.cameraLabel,
+      lensK1: state.lensK1,
+      mic: state.micEnabled,
+      trained: !!state.trigger?.profile,
+    },
+  });
+}
+
+function triggerFlash() {
+  const el = $('clickFlash');
+  el.classList.add('flash');
+  setTimeout(() => el.classList.remove('flash'), 110);
+}
+
+function connect() {
+  const code = normalizePeerId($('codeInput').value);
+  if (!code) { logMsg('Enter the pairing code shown on the PC.'); return; }
+  $('codeInput').value = code;
+  if (state.link) { state.link.close(); state.link = null; }
+  setStatus($('linkPill'), 'Connecting…', 'warn');
+  logMsg(`Pairing with ${code}…`);
+
+  state.link = connectClient(code, {
+    onState: s => {
+      state.paired = s === 'connected';
+      if (s === 'connected') {
+        setStatus($('linkPill'), `Paired: ${code}`, 'ok');
+        logMsg('Connected to PC. Start camera next.');
+      } else if (s === 'connecting') {
+        setStatus($('linkPill'), 'Connecting…', 'warn');
+      } else {
+        setStatus($('linkPill'), 'Disconnected', 'err');
+      }
+      updateSteps();
+    },
+    onConnect: () => sendHello(),
+    onDisconnect: () => {
+      state.paired = false;
+      updateSteps();
+      showToast('Disconnected from PC', 'err', 0);
+      logMsg('Connection lost. Tap Pair to reconnect.');
+    },
+    onError: err => {
+      setStatus($('linkPill'), 'Link error', 'err');
+      logMsg(`Link error: ${err?.message || err}`);
+    },
+    onMessage: msg => handlePcMessage(msg),
+  });
+}
+
+function handlePcMessage(msg) {
+  if (msg.type === 'layout' && msg.layout) {
+    state.layout = msg.layout;
+    state.tracker.setLayout(msg.layout);
+    logMsg(`Layout synced (${msg.layout.w}×${msg.layout.h}).`);
+  } else if (msg.type === 'zero-state') {
+    state.pcZeroed = !!msg.zeroed;
+    state.pcZeroing = !!msg.zeroing;
+    state.zeroSamples = msg.samples || 0;
+    updateFireLabels();
+    if (msg.zeroing) {
+      setStatus($('zeroPill'), `Zeroing ${state.zeroSamples}/3`, 'warn');
+      setStatus($('sZeroPill'), `Zero ${state.zeroSamples}/3`, 'warn');
+      showToast(`Zeroing ${state.zeroSamples}/3 — aim at dot & fire`, 'warn', 0);
+    } else if (msg.zeroed) {
+      const sp = typeof msg.spreadMrad === 'number' ? ` ${msg.spreadMrad.toFixed(2)}m` : '';
+      setStatus($('zeroPill'), `Zeroed${sp}`, 'ok');
+      setStatus($('sZeroPill'), `Zeroed${sp}`, 'ok');
+      showToast(`Zeroed${sp} — ready`, 'ok', 2500);
+    } else {
+      setStatus($('zeroPill'), 'Not zeroed', '');
+      setStatus($('sZeroPill'), 'Not zeroed', 'warn');
+    }
+  } else if (msg.type === 'course') {
+    $('sStartBtn').disabled = !msg.available;
+    $('sStartBtn').textContent = msg.active ? 'Stop' : 'Start';
+  } else if (msg.type === 'sound') {
+    // The PC is about to make a noise: do not hear it as a trigger click.
+    const at = performance.now() + msg.inMs;
+    state.trigger?.ignoreBetween(at - 80, at + msg.forMs + 250);
+  } else if (msg.type === 'shot-result') {
+    const dirX = `${msg.offMradX >= 0 ? 'R' : 'L'}${Math.abs(msg.offMradX).toFixed(2)}`;
+    const dirY = `${msg.offMradY >= 0 ? 'U' : 'D'}${Math.abs(msg.offMradY).toFixed(2)}`;
+    showToast(msg.text || `${msg.hit ? 'HIT' : 'MISS'} ${msg.yd}yd · ${dirX} ${dirY}`, msg.hit ? 'ok' : 'err', 2600);
+  } else if (msg.type === 'notice' && msg.text) {
+    showToast(msg.text, msg.level || 'warn', 3200);
+  } else if (msg.type === 'cmd') {
+    if (msg.cmd === 'lens-start') startLensCal();
+    else if (msg.cmd === 'lens-stop') stopLensCal();
+    else if (msg.cmd === 'lens-clear') clearLensCal();
+    else if (msg.cmd === 'train-trigger') startTriggerTrain();
+  }
+}
+
+async function listCameras() {
+  try {
+    const devs = await navigator.mediaDevices.enumerateDevices();
+    state.cameras = devs.filter(d => d.kind === 'videoinput');
+    const sel = $('cameraSelect');
+    sel.innerHTML = '';
+    state.cameras.forEach((d, i) => {
+      const opt = document.createElement('option');
+      opt.value = d.deviceId;
+      opt.textContent = d.label || `Camera ${i + 1}`;
+      if (d.deviceId === state.deviceId) opt.selected = true;
+      sel.appendChild(opt);
+    });
+  } catch {}
+}
+
+function scheduleNextFrame(gen) {
+  if (!state.running || gen !== state.camGen) return;
+  if (typeof video.requestVideoFrameCallback === 'function') {
+    video.requestVideoFrameCallback(() => processFrame(gen));
+  } else {
+    requestAnimationFrame(() => processFrame(gen));
+  }
+}
+
+async function startCamera(deviceId = '') {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    logMsg('Camera API unavailable. Phone cameras require HTTPS.');
+    return;
+  }
+  const gen = ++state.camGen;
+  stopCamera();
+  const constraints = {
+    video: {
+      ...(deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: 'environment' } }),
+      width: { ideal: state.maxW },
+      height: { ideal: Math.round((state.maxW * 9) / 16) },
+      frameRate: { ideal: 60 },
+    },
+    audio: false,
+  };
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    if (gen !== state.camGen) { stream.getTracks().forEach(t => t.stop()); return; }
+    state.stream = stream;
+    video.srcObject = stream;
+    await video.play();
+    state.track = stream.getVideoTracks()[0];
+    const settings = state.track.getSettings?.() || {};
+    state.deviceId = settings.deviceId || deviceId;
+    state.cameraLabel = state.track.label || 'default';
+    state.lensK1 = savedLensFor(state.cameraLabel);
+    state.tracker.setLayout(state.layout);
+    state.tracker.setLens(state.lensK1);
+    updateLensUi();
+    await listCameras();
+    setupCameraControls();
+    await lockFocusExposure();
+    acquireWakeLock();
+    state.running = true;
+    applyMediaFit();
+    setStatus($('camPill'), `${video.videoWidth}×${video.videoHeight}`, 'ok');
+    logMsg('Camera on. Tap Lock Focus once the picture is sharp.');
+    sendHello();
+    updateSteps();
+    scheduleNextFrame(gen);
+  } catch (err) {
+    setStatus($('camPill'), 'Camera error', 'err');
+    logMsg(`Camera error: ${err?.message || err}`);
+  }
+}
+
+function stopCamera() {
+  state.running = false;
+  state.locked = false;
+  try { state.stream?.getTracks().forEach(t => t.stop()); } catch {}
+  state.stream = null;
+  state.track = null;
+  updateSteps();
+}
+
+function setupCameraControls() {
+  const caps = state.track?.getCapabilities?.() || {};
+  const zoomRow = $('zoomRow');
+  const zoomSlider = $('zoomSlider');
+  if (caps.zoom && typeof caps.zoom.min === 'number' && typeof caps.zoom.max === 'number') {
+    zoomRow.style.display = 'flex';
+    zoomSlider.min = caps.zoom.min;
+    zoomSlider.max = caps.zoom.max;
+    zoomSlider.step = caps.zoom.step || 0.1;
+    zoomSlider.value = state.track.getSettings?.().zoom || caps.zoom.min;
+    $('zoomVal').textContent = `${Number(zoomSlider.value).toFixed(1)}×`;
+  } else {
+    zoomRow.style.display = 'none';
+  }
+  const focusModes = caps.focusMode || [];
+  $('lockInfo').textContent = focusModes.length
+    ? `Focus modes: ${focusModes.join(', ')}`
+    : 'Manual focus lock not exposed by this browser.';
+}
+
+async function lockFocusExposure() {
+  if (!state.track?.applyConstraints) return;
+  const caps = state.track.getCapabilities?.() || {};
+  const adv = {};
+  if (caps.focusMode?.includes('manual')) {
+    adv.focusMode = 'manual';
+    const curDist = state.track.getSettings?.().focusDistance;
+    if (typeof curDist === 'number' && caps.focusDistance) adv.focusDistance = curDist;
+  } else if (caps.focusMode?.includes('single-shot')) {
+    adv.focusMode = 'single-shot';
+  }
+  if (caps.exposureMode?.includes('manual')) adv.exposureMode = 'manual';
+  if (caps.whiteBalanceMode?.includes('manual')) adv.whiteBalanceMode = 'manual';
+  if (Object.keys(adv).length) {
+    try {
+      await state.track.applyConstraints({ advanced: [adv] });
+      logMsg(`Locked: ${Object.keys(adv).join(', ')}`);
+    } catch (e) {
+      logMsg(`Partial lock (${e?.message || 'unsupported'})`);
+    }
+  } else {
+    logMsg('No manual focus lock available in this browser.');
+  }
+}
+
+function updateLensUi() {
+  $('lensVal').textContent = `k1 = ${state.lensK1.toFixed(4)}`;
+}
+
+function startLensCal() {
+  if (!work.width) { logMsg('Start camera first.'); return; }
+  state.calibratingLens = true;
+  state.calibrator = new LensCalibrator(work.width, work.height);
+  $('lensBtn').textContent = 'Finish Lens Cal';
+  logMsg('Slowly sweep so the screen visits corners & edges.');
+}
+
+function stopLensCal() {
+  if (!state.calibratingLens || !state.calibrator) return;
+  state.calibratingLens = false;
+  $('lensBtn').textContent = 'Calibrate Lens';
+  const res = state.calibrator.solve();
+  if (res) {
+    state.lensK1 = res.k1;
+    state.tracker.setLens(res.k1);
+    saveLensFor(state.cameraLabel, res.k1);
+    updateLensUi();
+    logMsg(`Lens saved: k1=${res.k1.toFixed(4)} (${res.before.toFixed(2)}→${res.after.toFixed(2)} px)`);
+    state.link?.send({ type: 'lens', done: true, k1: res.k1, before: res.before, after: res.after, views: state.calibrator.frames.length });
+  } else {
+    logMsg(`Need more varied views (${state.calibrator.frames.length}/8).`);
+  }
+  state.calibrator = null;
+}
+
+function clearLensCal() {
+  state.lensK1 = 0;
+  state.tracker.setLens(0);
+  saveLensFor(state.cameraLabel, 0);
+  updateLensUi();
+  logMsg('Lens correction cleared (k1 = 0).');
+}
+
+function micMsg(text) {
+  $('micMsg').textContent = text;
+}
+
+function initTrigger() {
+  state.trigger = new TriggerDetector({
+    onClick: ev => {
+      if (!state.micEnabled) return;
+      if (!state.link?.isConnected()) {
+        micMsg('Click heard, but the PC is not paired.');
+      } else {
+        state.link.send({ type: 'click', t: ev.t, peak: ev.peak, match: ev.match, source: ev.source });
+        micMsg(state.trigger.profile ? `Click sent (${(ev.match * 100).toFixed(0)}% match).` : 'Click sent.');
+      }
+      triggerFlash();
+    },
+    onReject: info => {
+      if (info.reason === 'reset') {
+        micMsg('Ignored a trigger reset or other sound from training.');
+      } else if (info.reason === 'mismatch') {
+        micMsg(`Ignored a different sound (${(info.match * 100).toFixed(0)}% match, needs ${(info.minMatch * 100).toFixed(0)}%).`);
+      }
+    },
+    onLevel: (peak, thresh) => {
+      if (state.shootMode) return;
+      $('micBar').style.width = `${Math.min(100, peak * 250)}%`;
+      $('micThresh').style.left = `${Math.min(98, thresh * 250)}%`;
+      $('micBar').style.background = peak >= thresh ? '#ff5a5f' : '#2bd576';
+    },
+    onTrainProgress: ({ phase, n, target }) => {
+      const text = {
+        pull: `Pull the trigger and hold it back. ${n} of ${target} done.`,
+        release: `Heard pull ${n} of ${target}. Now let the trigger go and reset it, then wait.`,
+        again: 'Those pulls did not all sound alike. Pull once more and hold it back.',
+        done: 'Trained. Only sounds like your trigger will fire.',
+        failed: 'Training failed: the pulls sounded too different. Move the phone closer or to a quieter place and try again.',
+      }[phase];
+      micMsg(text);
+      if (state.shootMode) showToast(text, phase === 'done' ? 'ok' : phase === 'failed' ? 'err' : 'warn', phase === 'done' || phase === 'failed' ? 3500 : 0);
+      if (phase === 'done') {
+        $('trainBtn').textContent = 'Retrain Click';
+        setMicUi();
+        sendHello();
+      }
+    },
+  });
+  $('sensSlider').value = state.trigger.sensitivity;
+  $('sensVal').textContent = `${state.trigger.sensitivity.toFixed(1)}×`;
+  $('matchSlider').value = state.trigger.minMatch;
+  $('matchVal').textContent = `${Math.round(state.trigger.minMatch * 100)}%`;
+  if (state.trigger.profile) $('trainBtn').textContent = 'Retrain Click';
+}
+
+function setMicUi(error = false) {
+  const on = state.micEnabled;
+  const label = error ? 'Mic error' : !on ? (state.micWanted ? 'Mic starting' : 'Mic off') : state.trigger.profile ? 'Mic (trained)' : 'Mic on';
+  const cls = error ? 'err' : on ? 'ok' : '';
+  setStatus($('micPill'), label, cls);
+  setStatus($('sMicPill'), label, cls);
+  $('micBtn').textContent = state.micWanted ? 'Turn Mic Off' : 'Turn Mic On';
+  if (!on) $('micBar').style.width = '0%';
+  updateFireLabels();
+  updateSteps();
+}
+
+async function setMic(want) {
+  state.micWanted = want;
+  if (!want) {
+    state.trigger.stop();
+    state.micEnabled = false;
+    setMicUi();
+    micMsg('Mic is off. Use the FIRE button, or turn it on again.');
+    sendHello();
+    return;
+  }
+  setMicUi();
+  try {
+    await state.trigger.start();
+    if (!state.micWanted) return; // turned off while starting
+    state.micEnabled = true;
+    setMicUi();
+    if (!state.trigger.training) micMsg(state.trigger.profile
+      ? 'Listening for your trigger.'
+      : 'Listening for any sharp click, which can include the trigger reset. Train it to ignore other sounds.');
+    sendHello();
+  } catch (err) {
+    if (!state.micWanted) return;
+    state.trigger.stop();
+    state.micWanted = false;
+    state.micEnabled = false;
+    setMicUi(true);
+    micMsg(`Mic error: ${err?.message || err}`);
+  }
+}
+
+const toggleMic = () => setMic(!state.micWanted);
+
+async function startTriggerTrain() {
+  if (!state.micEnabled) await setMic(true);
+  if (!state.micEnabled) return;
+  state.trigger.startTraining();
+}
+
+function sendTapShot() {
+  if (!state.link?.isConnected()) {
+    logMsg('Pair with the PC first.');
+    showToast('Pair with PC first', 'err', 2200);
+    return;
+  }
+  state.link.send({ type: 'click', t: performance.now(), peak: 1, match: 1, source: 'tap' });
+  triggerFlash();
+  logMsg(state.pcZeroing ? 'Zero sample sent.' : 'Tap shot sent.');
+}
+
+function drawOverlay(r, w, h) {
+  if (state.powerSave || !state.showMarkers) return;
+  if (overlay.width !== w || overlay.height !== h) { overlay.width = w; overlay.height = h; }
+  octx.clearRect(0, 0, w, h);
+  if (!r) return;
+  octx.lineWidth = Math.max(1.2, w / 520);
+  octx.strokeStyle = 'rgba(43,213,118,0.65)';
+  for (const item of r.corners) {
+    octx.beginPath();
+    item.q.forEach(([x, y], i) => (i ? octx.lineTo(x, y) : octx.moveTo(x, y)));
+    octx.closePath();
+    octx.stroke();
+  }
+}
+
+function processFrame(gen) {
+  if (!state.running || gen !== state.camGen) return;
+  if (video.readyState >= 2 && video.videoWidth > 0) {
+    const t0 = performance.now();
+    const scale = Math.min(1, state.maxW / video.videoWidth);
+    const w = Math.max(160, Math.round(video.videoWidth * scale));
+    const h = Math.max(90, Math.round(video.videoHeight * scale));
+    if (work.width !== w || work.height !== h) {
+      work.width = w;
+      work.height = h;
+      grayBuf = new Uint8Array(w * h);
+    }
+    wctx.drawImage(video, 0, 0, w, h);
+    const img = wctx.getImageData(0, 0, w, h).data;
+    for (let i = 0, j = 0; i < grayBuf.length; i++, j += 4) {
+      grayBuf[i] = (img[j] * 77 + img[j + 1] * 150 + img[j + 2] * 29) >> 8;
+    }
+
+    const r = state.tracker.process(grayBuf, w, h);
+    const t1 = performance.now();
+    state.procSum += t1 - t0;
+
+    if (r) {
+      state.locked = true;
+      state.link?.send({
+        type: 'pose', t: t0, H: r.H, n: r.n, rms: r.rms, w, h,
+        fps: Math.round(state.fps), ms: Math.round(state.procMs),
+      });
+      const txt = `Lock ${r.n}/8`;
+      setStatus($('trackPill'), `${txt} · ${r.rms.toFixed(2)}px`, 'ok');
+      setStatus($('sTrackPill'), txt, 'ok');
+      state.lastSendState = 'lock';
+
+      if (state.calibratingLens && state.calibrator) {
+        state.calibrator.add(r.src, r.dst);
+        const pct = Math.round(state.calibrator.progress * 100);
+        logMsg(`Lens sweep: ${state.calibrator.frames.length} views (${pct}%)`);
+        state.link?.send({ type: 'lens', done: false, progress: state.calibrator.progress, views: state.calibrator.frames.length });
+      }
+    } else {
+      state.locked = false;
+      if (state.lastSendState !== 'lost') {
+        state.link?.send({ type: 'lost', t: t0 });
+        state.lastSendState = 'lost';
+      }
+      setStatus($('trackPill'), 'Searching…', 'warn');
+      setStatus($('sTrackPill'), 'Searching', 'warn');
+    }
+
+    drawOverlay(r, w, h);
+
+    state.frameCount++;
+    if (t1 - state.fpsLast >= 500) {
+      state.fps = (state.frameCount * 1000) / (t1 - state.fpsLast);
+      state.procMs = state.procSum / Math.max(1, state.frameCount);
+      state.frameCount = 0;
+      state.procSum = 0;
+      state.fpsLast = t1;
+      $('fpsText').textContent = `${state.fps.toFixed(0)} fps · ${state.procMs.toFixed(0)}ms`;
+      $('sFpsPill').textContent = `${state.fps.toFixed(0)} fps`;
+      updateSteps();
+    }
+  }
+  scheduleNextFrame(gen);
+}
+
+// Wire UI
+$('resSelect').value = String(state.maxW);
+$('pairBtn').addEventListener('click', connect);
+$('startCamBtn').addEventListener('click', () => startCamera($('cameraSelect').value));
+$('cameraSelect').addEventListener('change', e => startCamera(e.target.value));
+$('resSelect').addEventListener('change', e => {
+  state.maxW = parseInt(e.target.value, 10) || 800;
+  try { localStorage.setItem(RES_KEY, String(state.maxW)); } catch {}
+  if (state.running) startCamera(state.deviceId);
+});
+$('lockBtn').addEventListener('click', lockFocusExposure);
+$('zoomSlider').addEventListener('input', async e => {
+  const z = parseFloat(e.target.value);
+  $('zoomVal').textContent = `${z.toFixed(1)}×`;
+  if (state.track?.applyConstraints) {
+    try { await state.track.applyConstraints({ advanced: [{ zoom: z }] }); } catch {}
+  }
+});
+$('lensBtn').addEventListener('click', () => (state.calibratingLens ? stopLensCal() : startLensCal()));
+$('clearLensBtn').addEventListener('click', clearLensCal);
+$('micBtn').addEventListener('click', toggleMic);
+$('sMicBtn').addEventListener('click', toggleMic);
+$('trainBtn').addEventListener('click', startTriggerTrain);
+$('clearTrigBtn').addEventListener('click', () => {
+  state.trigger.clearProfile();
+  $('trainBtn').textContent = 'Train Click (4×)';
+  setMicUi();
+  micMsg('Trained click forgotten. Any sharp click will fire.');
+  sendHello();
+});
+$('sensSlider').addEventListener('input', e => {
+  state.trigger.sensitivity = parseFloat(e.target.value);
+  state.trigger.saveSettings();
+  $('sensVal').textContent = `${state.trigger.sensitivity.toFixed(1)}×`;
+});
+$('matchSlider').addEventListener('input', e => {
+  state.trigger.minMatch = parseFloat(e.target.value);
+  state.trigger.saveSettings();
+  $('matchVal').textContent = `${Math.round(state.trigger.minMatch * 100)}%`;
+});
+
+// Shoot screen controls
+$('enterShootBtn').addEventListener('click', enterShootMode);
+$('exitShootBtn').addEventListener('click', exitShootMode);
+$('sDimBtn').addEventListener('click', togglePowerSave);
+$('shootFireBtn').addEventListener('click', sendTapShot);
+$('sZeroBtn').addEventListener('click', () => {
+  if (!state.link?.isConnected()) { showToast('Pair with PC first', 'err', 2200); return; }
+  state.link.send({ type: 'cmd', cmd: 'zero-start' });
+});
+$('sStartBtn').addEventListener('click', () => state.link?.send({ type: 'cmd', cmd: 'stage-toggle' }));
+$('sDockBtn').addEventListener('click', () => {
+  const next = (DOCK_POSITIONS.indexOf(state.dockPos) + 1) % DOCK_POSITIONS.length;
+  state.dockPos = DOCK_POSITIONS[next];
+  try { localStorage.setItem(DOCK_KEY, state.dockPos); } catch {}
+  applyDockPos();
+});
+$('sZoomBtn').addEventListener('click', () => {
+  state.viewIdx = (state.viewIdx + 1) % VIEW_MODES.length;
+  try { localStorage.setItem(VIEW_KEY, VIEW_MODES[state.viewIdx].id); } catch {}
+  applyMediaFit();
+});
+$('sMarkersBtn').addEventListener('click', () => {
+  state.showMarkers = !state.showMarkers;
+  document.body.classList.toggle('hide-markers', !state.showMarkers);
+  $('sMarkersBtn').textContent = state.showMarkers ? 'Boxes: On' : 'Boxes: Off';
+});
+$('sMoreBtn').addEventListener('click', () => {
+  const row = $('sMoreRow');
+  row.hidden = !row.hidden;
+  $('sMoreBtn').textContent = row.hidden ? 'More' : 'Less';
+  $('sMoreBtn').setAttribute('aria-expanded', String(!row.hidden));
+});
+$('sHideBtn').addEventListener('click', e => {
+  e.stopPropagation();
+  setControlsHidden(true);
+});
+// Tapping anywhere on the camera background brings hidden controls back
+$('shootViewSlot').addEventListener('click', () => {
+  if (state.controlsHidden) setControlsHidden(false);
+});
+
+// Auto-connect if launched via QR code
+const params = new URLSearchParams(location.search);
+const peerParam = params.get('peer');
+if (peerParam) {
+  $('codeInput').value = normalizePeerId(peerParam);
+  connect();
+}
+
+initTrigger();
+updateLensUi();
+updateSteps();
+updateFireLabels();
+applyDockPos();

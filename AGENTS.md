@@ -1,0 +1,104 @@
+# DryFireSim: handoff for coding agents
+
+Read this first, then `PLAN.md` for the full build plan. Status as of 2026-12-25 (after pistol and long-range stages were added).
+
+## End goal
+
+A browser-based dry-fire practice range. A phone clamped to an unloaded rifle watches a computer
+monitor that shows a simulated range. The phone works out where the rifle points and hears the trigger
+click; the PC then simulates the shot at the target's simulated distance and shows the result.
+
+Requirements from the project owner:
+- Hostable on GitHub Pages, so static files only, with no backend of ours.
+- Generic: any monitor size, viewing distance and phone. The owner's phone is an Android.
+- No special hardware beyond a phone and a way to mount it.
+
+## Where it stands
+
+The app works end to end: `index.html` is the range on the PC, `phone.html` the sensor on the rifle. The owner
+has used it with a real phone and reports that tracking is smooth. The click detector passes
+on a phone recording of the printed trigger (`test/stand-in-pulls.wav`), but the version with guided training has not
+yet been tried live on the phone. It is published at https://thulrus.github.io/DryFireSim/
+from the public repo `Thulrus/DryFireSim`; every push to `main` deploys. Recordings and videos are private and must stay out of git.
+
+## Tests
+
+`npm test` (Node 22, no dependencies to install, about 25 seconds, mostly the tracking tests). All pass.
+Fix causes rather than loosening the limits. There are no automated browser tests; check UI changes by hand.
+Run `node tools/serve.mjs` for a phone (HTTPS, port 8443), or add `--http` for this machine only.
+
+Two trigger tests need the private `test/stand-in-pulls.wav` and are skipped where it is missing, so run them on the
+owner's machine after changing `trigger.js`.
+
+## Files
+
+- `js/core/`: `markers.js` (eight coded markers), `detector.js` (`MarkerTracker`), `homography.js`, `lens.js`
+  (one-parameter distortion), `aim.js` (`makeZero`, `solveAim`, `aimAtBreak`), `ballistics.js` (G1/G7 solver),
+  `drag.js` (tables from py-ballisticcalc 3.1.1).
+- `js/net/link.js`: WebRTC pairing through PeerJS, clock sync, and a BroadcastChannel link for `local-` codes.
+- `js/phone/app.js`: phone UI. `js/phone/trigger.js`: `TriggerDetector`, the microphone click detector.
+  `js/phone/mic-worklet.js`: captures audio off the main thread, so camera tracking cannot cause gaps.
+- `js/range/app.js`: PC UI, modes, setup steps, shots, log. `scene.js`: three.js range. `targets.js`: stage
+  list, hit tests and scoring. `course.js`: rules and timer for scored stages (no DOM, unit tested). `terrain.js`: berms and line of sight. `sound.js`: synthesized sounds.
+- `test/synthcam.js`: simulated camera images with known true aim. `test/reference-trajectories.json`: four loads.
+- `vendor/`: three.js 0.188.0, PeerJS 1.5.5, qrcode-generator 2.0.4 (all MIT). `three.module.js` needs
+  `three.core.js` beside it.
+- `stand-in/DESIGN-BRIEF.md`: brief for 3D-printed handgun and rifle props. It quotes the limits in `trigger.js`, so
+  update it if those change.
+
+## Behaviour to preserve
+
+- **Phone Mode means a real rifle.** `setMode('phone')` refuses until the safety check is confirmed. Clicks from
+  the phone never fire at the mouse cursor.
+- **No berm may hide a target**; `test/terrain.test.js` checks this.
+- **Shooting text is sized from viewing distance** (`--read-px`), and everything on screen stays inside the
+  marker safe rectangle (`--safe-*`). The open panel covers three markers, so zeroing and timed stages close it.
+- **The PC announces each sound it plays** (`sound` message) so the phone's microphone ignores it. New sounds must
+  call `onPlay`.
+- **Stages are data** in `targets.js`; the comment at its top lists the options. `test/stages.test.js` checks that
+  targets fit a default screen (597 mm wide at 3 m), do not overlap, and can be hit with the load the stage picks.
+- **Each stage sets eye height and load class.** Changing class swaps to the last load used for that class. Pistol
+  stages report corrections in inches, the others in mrad.
+- **A click is judged 60 ms after it starts** (sudden, brief, and like the trained click), but keeps its true time.
+  "Like" compares loudness over time as well as tone: the printed trigger's strike is two hits 5 ms apart, its reset one
+  hit with nearly the same tone. Training takes one pull at a time and stores resets separately, as sounds to ignore.
+  Zeroing and shots both use the aim from just before that time.
+
+## Conventions
+
+- Plain ES modules, no build step, libraries vendored.
+- Screen units are CSS pixels, origin top-left, y down. `H` maps screen units to *undistorted* camera pixels.
+- Camera pixel centres are at whole numbers. Physical sizes are in millimetres, times in milliseconds.
+- Marker corners run clockwise from the marker's own top-left.
+- Cant is in radians, positive clockwise as seen from behind the rifle.
+
+## Design decisions worth keeping
+
+- **Aim is a fixed line in the camera's frame**, found by zeroing on a dot. No exact mounting is needed.
+  A small correction from image scale handles the camera sitting beside the scope axis.
+- **Real turrets need no input.** Dialing makes the shooter re-point the rifle, and the camera sees that.
+  This requires mounting the phone to the rifle or scope body, not the eyepiece.
+- **Viewing distance is typed in**, because it cannot be recovered reliably from a head-on view.
+- **Use the aim from just before the click**, to leave out camera delay and movement after the break.
+- **Render targets at true angular size**, so scope reticle markings read correctly.
+- **Privacy:** process video and audio on the phone and send only numbers. Data goes over WebRTC, with the
+  public PeerJS broker used only for pairing.
+
+## Known risks
+
+- Many scopes cannot focus at 3-5 m. A small aperture cap or a weak lens may be needed.
+- Optical image stabilization can shift the picture independently of the rifle, and a web page may not be
+  able to turn it off. Compare the phone's cameras.
+- Refocusing or zooming after zeroing invalidates the zero, so lock both where the browser allows it.
+- Phone cameras and microphones need HTTPS. GitHub Pages provides it; a plain LAN address does not.
+- Small targets cover few pixels: 12 inches at 500 yards is about 2 mm on a monitor 3 m away.
+
+## Safety
+
+The app should open with a check the user must confirm: rifle unloaded and verified, no ammunition in the
+room, safe backstop behind the monitor.
+
+## Suggested next steps
+
+1. Try the click detector live on the printed trigger and on real rifles, including bolt cycling, and adjust the defaults in `trigger.js`.
+2. Continue with anything left in `PLAN.md`, such as ignoring clicks while the rifle is moving fast.

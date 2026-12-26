@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>DryFireSim — Browser Dry-Fire Practice Range</title>
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body class="drawer-open">
+  <canvas id="rangeCanvas"></canvas>
+  <canvas id="markerCanvas"></canvas>
+  <canvas id="overlayCanvas"></canvas>
+
+  <div id="hud">
+    <span id="modePill" class="pill accent">Mouse Mode</span>
+    <span id="linkPill" class="pill">No Phone</span>
+    <span id="trackPill" class="pill">Idle</span>
+    <span id="jitterPill" class="pill">Jitter —</span>
+    <span id="cantPill" class="pill">Cant 0.0°</span>
+    <span id="dialPill" class="pill">Dial 0.0 / 0.0 mrad</span>
+    <span id="timerPill" class="pill warn" style="display:none">90.0s</span>
+    <button id="toggleOverlaysBtn" class="hud-btn">Overlays (H)</button>
+    <button id="toggleDrawerBtn" class="hud-btn">Panel (Tab)</button>
+    <button id="fullscreenBtn" class="hud-btn">Fullscreen</button>
+  </div>
+
+  <div id="zeroBanner" role="status"></div>
+
+  <!-- Large text, sized from the viewing distance so it can be read from the rifle -->
+  <div id="shootBar">
+    <div id="callLine" role="status"><strong id="callResult"></strong><span id="callDetail"></span></div>
+    <div id="targetLine"><span id="targetText"></span><span id="bigTimer"></span></div>
+  </div>
+
+  <div id="spotterCard">
+    <div class="card-title"><span>Spotter</span><span id="spotterRange">—</span></div>
+    <canvas id="spotterCanvas" width="180" height="150"></canvas>
+    <div id="spotterMeta">Click or fire to see impact.</div>
+  </div>
+
+  <div id="wobbleCard">
+    <div class="card-title"><span>Wobble (1.5s)</span><span id="wobbleSpeed">—</span></div>
+    <canvas id="wobbleCanvas" width="160" height="90"></canvas>
+  </div>
+
+  <aside id="drawer">
+    <div class="drawer-header">
+      <strong>DryFireSim Range</strong>
+      <button id="closeDrawerBtn" class="btn" style="padding:3px 8px">✕</button>
+    </div>
+    <div class="tabs">
+      <button class="tab active" data-tab="range">Range</button>
+      <button class="tab" data-tab="setup">Setup</button>
+      <button class="tab" data-tab="ballistics">Ballistics</button>
+      <button class="tab" data-tab="log">Log</button>
+    </div>
+
+    <!-- RANGE TAB -->
+    <div class="tab-body active" data-tab="range">
+      <div class="section">
+        <h3>Stage</h3>
+        <select id="stageSelect" class="wide" aria-label="Stage"></select>
+        <p id="stageDesc" class="stage-desc"></p>
+        <div id="stageStatus" class="small"></div>
+        <div id="stageBest" class="small"></div>
+        <div id="stageWarn" class="small warn-text"></div>
+        <div class="btn-row">
+          <button id="stageStartBtn" class="btn primary">Start</button>
+          <button id="clearMarksBtn" class="btn" title="Clears hits from the range, spotter and group size. The log keeps them.">Clear Marks</button>
+        </div>
+      </div>
+
+      <div class="section">
+        <h3 id="dopeTitle">DOPE Card (mrad)</h3>
+        <table class="table">
+          <thead><tr><th>Target</th><th>Elev</th><th>Wind</th><th>Flight</th></tr></thead>
+          <tbody id="dopeBody"></tbody>
+        </table>
+      </div>
+
+      <div class="section">
+        <h3>Controls</h3>
+        <div class="btn-row" style="margin-top:0">
+          <button id="modeToggleBtn" class="btn">Switch to Phone Mode</button>
+          <button id="audioBtn" class="btn">Sound: On</button>
+        </div>
+        <div class="btn-row">
+          <button id="fireBtn" class="btn danger">Fire (Space)</button>
+          <button id="resetDialBtn" class="btn mouse-only">Reset Dial</button>
+        </div>
+        <p class="small mouse-only" style="margin:8px 0 0">
+          Move the mouse to aim, then click or press <strong>Space</strong> to shoot.
+          Scroll or <strong>↑/↓</strong> dials elevation; <strong>←/→</strong> dials windage.
+        </p>
+      </div>
+
+      <details class="section">
+        <summary>Add Custom Target</summary>
+        <label class="field">Shape
+          <select id="ctShape">
+            <option value="circle">Steel gong</option>
+            <option value="ipsc">Steel IPSC</option>
+            <option value="rect">Steel plate</option>
+            <option value="paper">Paper grid</option>
+          </select>
+        </label>
+        <label class="field">Distance (yd)<input id="ctYd" type="number" min="25" max="1500" step="25" value="450" /></label>
+        <label class="field">Width (in)<input id="ctW" type="number" min="2" max="48" step="1" value="10" /></label>
+        <label class="field">Height (in)<input id="ctH" type="number" min="2" max="60" step="1" value="12" /></label>
+        <label class="field">Left/right offset (ft)<input id="ctX" type="number" min="-40" max="40" step="1" value="0" /></label>
+        <label class="field">Moving speed (mph)<input id="ctMover" type="number" min="0" max="15" step="0.5" value="0" /></label>
+        <div class="btn-row">
+          <button id="addTargetBtn" class="btn">Add Target</button>
+        </div>
+      </details>
+    </div>
+
+    <!-- SETUP TAB -->
+    <div class="tab-body" data-tab="setup">
+      <details class="section step" id="stepScreen">
+        <summary><span class="dot">1</span>Screen &amp; distance<span class="val" id="chkScreenVal"></span></summary>
+        <p class="small">Go fullscreen, then enter your screen size and how far your eye is from it. These set the true size of the targets.</p>
+        <div class="btn-row"><button id="setupFullscreenBtn" class="btn">Fullscreen</button></div>
+        <label class="field">Screen diagonal (in)<input id="monDiagIn" type="number" min="9" max="100" step="0.1" /></label>
+        <label class="field">or screen width (mm)<input id="monWidthMm" type="number" min="200" max="2300" step="1" value="597" /></label>
+        <label class="field">Eye to screen (ft)<input id="viewDistFt" type="number" min="1.7" max="40" step="0.1" /></label>
+        <label class="field">or eye to screen (mm)<input id="viewDistMm" type="number" min="500" max="12200" step="10" value="3000" /></label>
+        <div class="btn-row"><button id="screenOkBtn" class="btn primary">These are right</button></div>
+      </details>
+
+      <details class="section step" id="stepPair">
+        <summary><span class="dot">2</span>Pair phone<span class="val" id="chkPairVal"></span></summary>
+        <div class="qr-box" id="qrBox"><canvas id="qrCanvas" width="160" height="160"></canvas></div>
+        <div class="small" style="text-align:center">Scan with your phone, or open <span class="mono">phone.html</span> there and enter</div>
+        <div class="room-code" id="roomCode">—</div>
+        <div id="qrUrl" class="small mono" style="text-align:center;word-break:break-all;margin-top:4px"></div>
+        <div id="phoneInfo" class="small" style="margin-top:6px">Waiting for phone…</div>
+        <div class="btn-row"><button id="newCodeBtn" class="btn">New Code</button></div>
+      </details>
+
+      <details class="section step" id="stepLock">
+        <summary><span class="dot">3</span>Camera sees the screen<span class="val" id="chkLockVal"></span></summary>
+        <p class="small">Clamp the phone to the rifle or scope body. On the phone, tap <strong>Start Camera</strong>, point it here until the markers are outlined, then tap <strong>Lock Focus</strong> once the picture is sharp.</p>
+        <p class="small">This panel covers three of the eight markers. Tracking works with the rest and improves when the panel closes.</p>
+      </details>
+
+      <details class="section step" id="stepZero">
+        <summary><span class="dot">4</span>Zero the rifle<span class="val" id="chkZeroVal"></span></summary>
+        <p class="small">Aim through your scope at the center dot and dry fire three times. Zero again if the phone moves on its mount, or its focus or zoom changes.</p>
+        <div class="btn-row">
+          <button id="zeroStartBtn" class="btn primary">Start Zero (3×)</button>
+          <button id="zeroClearBtn" class="btn">Clear Zero</button>
+        </div>
+      </details>
+
+      <button id="shootModeBtn" class="btn ok wide" disabled>Finish setup to shoot</button>
+
+      <details class="section" style="margin-top:10px">
+        <summary>Advanced</summary>
+        <label class="field">Scope right of camera (mm)<input id="scopeRightMm" type="number" min="-150" max="150" step="1" value="0" /></label>
+        <label class="field">Scope above camera (mm)<input id="scopeUpMm" type="number" min="-150" max="150" step="1" value="50" /></label>
+        <label class="field">Use aim from before click (ms)<input id="leadMs" type="number" min="0" max="150" step="5" value="30" /></label>
+        <label class="field">Show live aim (phone)<input id="showAim" type="checkbox" checked /></label>
+        <label class="field">Show markers<input id="showMarkers" type="checkbox" checked /></label>
+        <label class="field">Marker size<input id="markerSize" type="range" min="0.05" max="0.16" step="0.01" value="0.09" /></label>
+        <div class="btn-row">
+          <button id="remoteLensBtn" class="btn">Lens Cal on Phone</button>
+          <button id="remoteTrainBtn" class="btn">Train Click on Phone</button>
+        </div>
+        <div class="stats-grid" style="margin-top:8px">
+          <div class="stat"><span>Zero Spread</span><strong id="zeroSpread">—</strong></div>
+          <div class="stat"><span>Tracker RMS</span><strong id="trackRms">—</strong></div>
+          <div class="stat"><span>Aim Jitter</span><strong id="jitterStat">—</strong></div>
+          <div class="stat"><span>Phone FPS</span><strong id="phoneFpsStat">—</strong></div>
+          <div class="stat"><span>Proc Time</span><strong id="phoneMsStat">—</strong></div>
+          <div class="stat"><span>Link RTT</span><strong id="rttStat">—</strong></div>
+        </div>
+        <div id="opticsInfo" class="small" style="margin-top:6px"></div>
+        <div class="btn-row"><button id="openPhoneBtn" class="btn">Open Phone Page in a Tab (testing)</button></div>
+      </details>
+    </div>
+
+    <!-- BALLISTICS TAB -->
+    <div class="tab-body" data-tab="ballistics">
+      <div class="section">
+        <h3>Rifle &amp; Load</h3>
+        <label class="field">Preset<select id="loadPreset"></select></label>
+        <label class="field">Drag Model
+          <select id="dragModel"><option value="G7">G7</option><option value="G1">G1</option></select>
+        </label>
+        <label class="field">BC<input id="bcInput" type="number" min="0.05" max="1.2" step="0.001" value="0.315" /></label>
+        <label class="field">Muzzle Vel (fps)<input id="mvInput" type="number" min="500" max="4500" step="10" value="2710" /></label>
+        <label class="field">Bullet Weight (gr)<input id="wtInput" type="number" min="15" max="800" step="1" value="140" /></label>
+        <label class="field">Sight Height (in)<input id="shInput" type="number" min="0.5" max="5" step="0.05" value="1.75" /></label>
+        <label class="field">Zero Distance (yd)<input id="zeroYdInput" type="number" min="25" max="500" step="5" value="100" /></label>
+        <label class="field">Spin Drift<input id="spinDriftChk" type="checkbox" checked /></label>
+      </div>
+
+      <div class="section">
+        <h3>Atmosphere &amp; Wind</h3>
+        <label class="field">Temp (°F)<input id="tempF" type="number" min="-40" max="130" step="1" value="59" /></label>
+        <label class="field">Pressure (inHg)<input id="pressInHg" type="number" min="18" max="32" step="0.05" value="29.92" /></label>
+        <label class="field">Humidity (%)<input id="humPct" type="number" min="0" max="100" step="5" value="0" /></label>
+        <label class="field">Wind Speed (mph)<input id="windMph" type="number" min="0" max="40" step="1" value="8" /></label>
+        <label class="field">Wind From (°)<input id="windDeg" type="number" min="0" max="359" step="15" value="270" /></label>
+        <div id="atmoInfo" class="small" style="margin-top:6px"></div>
+      </div>
+    </div>
+
+    <!-- LOG TAB -->
+    <div class="tab-body" data-tab="log">
+      <div class="section">
+        <h3>Session Summary</h3>
+        <div class="stats-grid">
+          <div class="stat"><span>Shots</span><strong id="statShots">0</strong></div>
+          <div class="stat"><span>Hits</span><strong id="statHits">0 (0%)</strong></div>
+          <div class="stat"><span>Group (ES)</span><strong id="statGroup">—</strong></div>
+          <div class="stat"><span>Score</span><strong id="statScore">0</strong></div>
+        </div>
+        <div class="btn-row">
+          <button id="exportCsvBtn" class="btn primary">Export CSV</button>
+          <button id="clearLogBtn" class="btn">Clear Log</button>
+        </div>
+      </div>
+      <div class="section">
+        <h3>Shot Log</h3>
+        <table class="table">
+          <thead><tr><th>#</th><th>Result</th><th>Target</th><th>Offset</th><th>TOF</th></tr></thead>
+          <tbody id="logBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Safety Gate -->
+  <div id="safetyModal">
+    <div class="modal-card">
+      <h2>Safety Check</h2>
+      <p>Before dry-fire practice with a real rifle, confirm all three checks. Or skip straight to Mouse Mode to try the simulator without a firearm.</p>
+      <label class="check-item"><input type="checkbox" class="safety-chk" autocomplete="off" /> <span>Rifle is <strong>unloaded</strong> and the chamber has been visually and physically verified empty.</span></label>
+      <label class="check-item"><input type="checkbox" class="safety-chk" autocomplete="off" /> <span>There is <strong>no live ammunition</strong> in the room or on the bench.</span></label>
+      <label class="check-item"><input type="checkbox" class="safety-chk" autocomplete="off" /> <span>There is a <strong>safe backstop</strong> behind the monitor.</span></label>
+      <div class="modal-actions">
+        <button id="safetyMouseBtn" class="btn">Try Mouse Mode</button>
+        <button id="safetyOkBtn" class="btn primary" disabled>Confirm &amp; Enter Range</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="./vendor/peerjs.min.js"></script>
+  <script type="module" src="./js/range/app.js"></script>
+</body>
+</html>

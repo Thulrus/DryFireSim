@@ -1,0 +1,19 @@
+node_modules/
+.DS_Store
+
+# Private key for the local HTTPS server
+.cert/
+*.pem
+.env*
+
+# Personal recordings: never publish
+*.mp4
+*.mov
+*.webm
+*.mkv
+*.wav
+*.m4a
+*.mp3
+
+# Local tool settings
+.claude/settings.local.json
