@@ -43,6 +43,7 @@ def write(): json.dump({'commands': S}, open(sys.argv[1], 'w'), indent=1); print
 # --- sizes
 M3, NUT = 3.6, 6.0              # holes for M3 screws; slots for M3 nuts (5.5 across flats)
 SEAT = 49.5                     # where the bridge sits on the frame
+HEAD_Z, NUT_Z = 53.1, 46.1      # bridge screws, M3 x 10: under the head, and the top of the nut. The tip ends at 43.1, module top is 41.8
 YC = 78.0                       # middle of the phone, front to back, on the handgun
 GD, GO, GF = 4.2, 8.5, 3.2      # phone groove: depth, half width at the mouth, half width at the floor
 LIP = 1.6
@@ -76,16 +77,17 @@ def module_mounts(body, screws):
         prism(f'Pin hole {i+1}', [(y-2.4, z-2.4), (y+2.4, z-2.4), (y+2.4, z+2.4), (y-2.4, z+2.4)], -20, 12, 'cut', body)
         prism(f'Pin catch {i+1}', [(y-3.8, z-2.4), (y+3.8, z-2.4), (y+3.8, z+2.4), (y-3.8, z+2.4)], -20, 7.5, 'cut', body)
     for i, y in enumerate(screws):
-        cyl(f'Bridge screw {i+1}', [0, y, 40], M3, 12, 'Z', body); hexcut(f'Bridge nut {i+1}', (0, y), NUT, 42, 3.1, body)
+        cyl(f'Bridge screw {i+1}', [0, y, 40], M3, 12, 'Z', body); hexcut(f'Bridge nut {i+1}', (0, y), NUT, 42, NUT_Z - 42, body)
 def groove(z, s, dy=0):
     """Phone groove outline; s=1 opens downward from floor z, s=-1 opens upward."""
     y = YC + dy
     return [(y-GO-LIP, z-s*GD), (y-GO, z-s*GD), (y-GF, z), (y+GF, z), (y+GO, z-s*GD), (y+GO+LIP, z-s*GD)]
-def upper_pads(up, top, dy=0):
+def upper_pads(up, top, dy=0, body='Bridge'):
     for nm, x in (('left', -PADS[1]), ('right', PADS[0])):
-        prism(f'Upper pad {nm}', groove(up, 1, dy) + [(YC+dy+GO+LIP, top), (YC+dy-GO-LIP, top)], x, PADS[1]-PADS[0], 'join', 'Bridge')
-def clamp_slot(z0, z1, dy=0, body='Bridge', names=('Clamp slot', 'Nut channel')):
-    box(names[0], (-M3/2, M3/2), (50+dy, 57+dy), (z0, z1), 'cut', body); box(names[1], (-NUT/2, NUT/2), (56.5+dy, 60.5+dy), (z0, z1), 'cut', body)
+        prism(f'Upper pad {nm}', groove(up, 1, dy) + [(YC+dy+GO+LIP, top), (YC+dy-GO-LIP, top)], x, PADS[1]-PADS[0], 'join', body)
+def clamp_slot(z0, z1, dy=0, body='Bridge', names=('Clamp slot', 'Nut channel', 'Screw tip relief')):
+    """T-slot for the clamp nuts, with a narrower slot behind it for the screw tips. Made for M3 x 14, room for x 16; leaves a 2 mm back wall."""
+    for nm, w, y0, y1 in zip(names, (M3, NUT, M3), (50, 56.5, 60), (57, 60.5, 65)): box(nm, (-w/2, w/2), (y0+dy, y1+dy), (z0, z1), 'cut', body)
 def lower_jaw(dy=0):
     """Drawn with its groove floor at Z 0, then moved to suit the phone."""
     box('Clamp tab', (-20, 20), ((COL[0]+dy)-5.3, (COL[0]+dy)-.3), (-7, 28), 'new', 'Lower jaw')

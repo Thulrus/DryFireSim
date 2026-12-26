@@ -36,7 +36,7 @@ prism('Rear key', rect(-102, -70, 33, 41), -1, 4.5, 'join', 'Receiver')
 prism('Front key', rect(26, 57, 15, 23), -1, 4.5, 'join', 'Receiver')
 module_mounts('Receiver', SCREWS)
 cyl('Front bridge screw', [0, FRONT_SCREW, 40], M3, 12, 'Z', 'Receiver')
-box('Front bridge nut', (-NUT/2, 20), (FRONT_SCREW-NUT/2, FRONT_SCREW+NUT/2), (43.2, 46.1), 'cut', 'Receiver')
+box('Front bridge nut', (-NUT/2, 20), (FRONT_SCREW-NUT/2, FRONT_SCREW+NUT/2), (43.2, NUT_Z), 'cut', 'Receiver')
 
 # --- bridge: rail, peep, front post and upper phone jaw in one piece. Prints upside down on its flat top
 Y0, Y1 = -42.0, 160.0
@@ -58,7 +58,7 @@ prism_y('Trough', [(-3.5, TOP_Z + 1), (-3.5, 82.5), (-1, 80), (1, 80), (3.5, 82.
 box('Peep wall', (-4, 4), (Y0, Y0 + 5), (79, TOP_Z), body='Bridge'); cyl('Peep', [0, Y0 - 1, SIGHT], 3, 7, 'Y', 'Bridge')
 box('Front post sight', (-1.5, 1.5), (150, 154), (79, SIGHT), body='Bridge')
 for i, y in enumerate((*SCREWS, FRONT_SCREW)):
-    cyl(f'Bridge bolt hole {i+1}', [0, y, 45], M3, 20, 'Z', 'Bridge'); cyl(f'Bolt head {i+1}', [0, y, 54.1], 6.4, 40, 'Z', 'Bridge')
+    cyl(f'Bridge bolt hole {i+1}', [0, y, 45], M3, 20, 'Z', 'Bridge'); cyl(f'Bolt head {i+1}', [0, y, HEAD_Z], 6.4, 40, 'Z', 'Bridge')
 clamp_slot(-28.5, 36.5, DY)
 lower_jaw(DY)
 

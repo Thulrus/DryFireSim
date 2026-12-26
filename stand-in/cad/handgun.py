@@ -34,11 +34,11 @@ cmd('solid.extrude', distance='300', direction='symmetric', operation='cut', nam
 box('Rear sight', (-6, 6), (-80, -75), (56, SIGHT), body='Bridge'); box('Notch', (-1.8, 1.8), (-90, -70), (58, 70), 'cut', 'Bridge')
 box('Front post sight', (-1.5, 1.5), (70, 74), (56, SIGHT), body='Bridge')
 for i, y in enumerate(SCREWS):
-    cyl(f'Bridge bolt hole {i+1}', [0, y, 45], M3, 20, 'Z', 'Bridge'); cyl(f'Bolt head {i+1}', [0, y, 54.1], 6.4, 20, 'Z', 'Bridge')
+    cyl(f'Bridge bolt hole {i+1}', [0, y, 45], M3, 20, 'Z', 'Bridge'); cyl(f'Bolt head {i+1}', [0, y, HEAD_Z], 6.4, 20, 'Z', 'Bridge')
 clamp_slot(-50, 15)
 # short copy of the column, to try the jaw, screws and nuts on before printing the bridge
 box('Fit test', (-COLW, COLW), COL, (-100, -65), 'new', 'Fit test')
-clamp_slot(-101, -64, 0, 'Fit test', ('Test slot', 'Test channel'))
+clamp_slot(-101, -64, 0, 'Fit test', ('Test slot', 'Test channel', 'Test relief'))
 lower_jaw()
 references(UP)
 colours([('Frame', '#f2a03c', 1), ('Bridge', '#f2c230', 1), ('Lower jaw', '#2f6fb4', 1), ('Weight cover', '#f28c28', 1)])

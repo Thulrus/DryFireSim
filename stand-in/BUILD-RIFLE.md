@@ -1,7 +1,7 @@
 # Rifle stand-in: build guide (draft)
 
-Status 2026-12-25: complete first draft of step 4 of the brief, checked in CAD, **not printed**. **Wait for the phone
-holder's fit test before printing the bridge or receiver.** The holder's fits are shared with the handgun and kept in
+Status 2026-12-26: complete first draft of step 4 of the brief, checked in CAD, **not printed**. The phone holder's fit
+test passed, but **wait until the handgun holds its zero before printing this.** The holder's fits are shared with the handgun and kept in
 `cad/stand_in.py`, so a change there updates both props.
 
 ![Rifle stand-in](cad/rifle.png)
@@ -20,7 +20,8 @@ holder's fit test before printing the bridge or receiver.** The holder's fits ar
 
 Plus the click module from `BUILD-PRINTED.md`, unchanged and without its test handle.
 
-Bought: **5 M3 x 12 and 8 M3 x 20 socket head screws, 13 M3 nuts**, and a 2.5 mm hex key with an arm of at least 40 mm.
+Bought: **3 M3 x 10 (bridge), 2 M3 x 14 (phone clamp) and 8 M3 x 20 (joints) socket head screws, 13 M3 nuts**, and a 2.5 mm hex key with an arm of at least 40 mm.
+Do not swap the short ones: a 14 mm screw in the bridge hits the click module.
 
 ## Print
 
@@ -30,7 +31,7 @@ down, so use a brim. The largest part is 210 x 124 mm. Use bright colours.
 ## Assembly
 
 1. Press 2 nuts up into the pockets under the receiver's top bar, and slide the third in from the right, ahead of them.
-2. Put 3 M3 x 12 screws down through the holes in the bridge's top groove and tighten.
+2. Put 3 M3 x 10 screws down through the holes in the bridge's top groove and tighten.
 3. Slide the click module in from the right and push its two square pins through until they click.
 4. Join the forend and the stock to the receiver. Each has a ridge that fits a groove, and 2 M3 x 20 screws from the
    left with nuts on the right.

@@ -1,7 +1,7 @@
 # Handgun stand-in: build guide
 
-Status 2026-12-25: steps 2 and 3 of the brief together. Checked in CAD; `fit-test` and `lower-jaw`
-are being printed, the rest is **not printed yet**. It uses the click module from
+Status 2026-12-26: steps 2 and 3 of the brief together. Checked in CAD; `fit-test` and `lower-jaw`
+are printed and fit well, the rest is **not printed yet**. It uses the click module from
 `BUILD-PRINTED.md` as it is, and replaces the test handle, so `print/printed/handle.3mf` is not needed.
 
 ![Handgun stand-in](cad/handgun.png)
@@ -16,7 +16,8 @@ are being printed, the rest is **not printed yet**. It uses the click module fro
 | `frame.3mf` | grip, trigger guard and seat for the click module | 121 g |
 | `weight-cover.3mf` | optional, closes the pocket low in the grip | 4 g |
 
-Bought: **5 M3 x 12 socket head screws and 5 M3 nuts**, and a 2.5 mm hex key. For the weight cover, 2 more M3 x 8 screws.
+Bought: **3 M3 x 10 (bridge) and 2 M3 x 14 (phone clamp) socket head screws, 5 M3 nuts**, and a 2.5 mm hex key. Do not
+swap them: a 14 mm screw in the bridge hits the click module. For the weight cover, 2 more M3 x 10 screws, no nuts.
 Thin rubber (bicycle tube, rubber band or grip tape) on the four phone pads is optional but recommended.
 
 ## Print
@@ -30,9 +31,9 @@ down the channel without turning. If not, stop there: the bridge uses the same s
 ## Assembly
 
 1. Press 3 nuts up into the pockets under the top bar of the frame.
-2. Set the bridge on the frame and put 3 screws down through the groove between the sights. Tighten.
+2. Set the bridge on the frame and put the 3 M3 x 10 screws down through the groove between the sights. Tighten.
 3. Slide the click module into the frame from the right. Push its two square pins through until they click.
-4. Start 2 nuts on the 2 clamp screws, just a turn or two, through the back of the lower jaw. Slide the jaw onto the
+4. Start 2 nuts on the 2 M3 x 14 clamp screws, just a turn or two, through the back of the lower jaw. Slide the jaw onto the
    column from below, with the nuts in the channel.
 5. Put the phone in sideways with its screen toward you. Slide it left or right until no pad presses a side button or
    blocks the microphone or camera. Squeeze the jaw up firmly and tighten both clamp screws.
@@ -76,7 +77,7 @@ Sideways is negative when the lens is to the right of the sights as you hold it,
 | Bed | 256 x 256 mm | largest part 168 x 124 mm, 102 mm tall |
 | Overhangs past 45 degrees | none | short bridges only: the 3 mm wide floor of the sight groove, screw heads, nut pockets, pin catches |
 | Trigger pull | 15-25 N | about 15-18 N with friction, with the stronger return spring; not measured |
-| Walls on loaded parts | 3 mm | met except beside slots, nuts and pin catches (1-1.5 mm) |
+| Walls on loaded parts | 3 mm | met except beside slots, nuts and pin catches (1-1.5 mm) and behind the clamp screw tips (2 mm) |
 
 Not provable in CAD: grip on the phone, zero after refitting, comfort, and whether the app hears the click. The click
 tested poorly with the app at first; the detector has since been rewritten (see `STATUS.md`). If the sound has to change, only the click module needs replacing.

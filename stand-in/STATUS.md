@@ -1,14 +1,15 @@
 # Stand-ins: where we are
 
-Start here for the 3D-printed props. Last updated 2026-12-25, late evening. Update this page when something is printed or changed.
+Start here for the 3D-printed props. Last updated 2026-12-26. Update this page when something is printed or changed.
 
 ## Now
 
 | Piece | Design | Printed | Next |
 |---|---|---|---|
 | Click module, all printed | done, revised 3 times | yes, works; slow resets fail about half the time | print the new `spring.3mf`, test slow resets |
-| Handgun | done | `fit-test` and `lower-jaw` printing overnight | fit results, then bridge and frame |
-| Rifle | complete first draft | no | wait for the fit results |
+| Handgun | done, bridge and frame changed to suit the owner's screws | `fit-test` and `lower-jaw`: jaw slides well, screws and nuts work | print bridge and frame |
+| Rifle | complete first draft, same changes made | no | wait until the handgun holds its zero |
+| Universal clamp, holds the phone on any object | first draft, uses the handgun's `lower-jaw` | no | print `screw` and `nut`, then the rest (`BUILD-CLAMP.md`) |
 | Click module with steel pins (first design) | done | no | kept as a fallback, at the owner's request |
 
 **The current `spring.3mf` is newer than the owner's printed one.** The other module files match what was printed after the
@@ -16,17 +17,16 @@ fit fix, except that the test handle was never printed. The handgun frame replac
 
 ## Waiting on the owner
 
-1. **Fit test:** does the jaw slide smoothly, stiffly or loosely? Do the nuts slide without spinning? With the screws tight,
-   can the jaw still be moved by hand? Correct `M3`, `NUT` and the 0.3 mm gaps in `cad/stand_in.py`, which serves both props.
-2. **New spring:** 20 very slow pulls and releases. If it sticks, roughly where does the trigger stop? Candle wax on the
+1. **New spring:** 20 very slow pulls and releases. If it sticks, roughly where does the trigger stop? Candle wax on the
    posts and under the upper arm's foot was suggested as a first try, before reprinting.
-3. **Will a red dot or scope go on the rifle?** If not, drop the rail and give the built-in sights a wider view.
+2. **Will a red dot or scope go on the rifle?** If not, drop the rail and give the built-in sights a wider view.
 
 Then: print the handgun bridge and frame, check that the zero holds (tests in `BUILD-HANDGUN.md`), and only then the rifle.
 
 ## Known about the owner's setup
 
-Printer bed about 256 x 256 mm. A few M3 screws are fine. The phone holder stays adjustable; no phone size was given. Handedness
+Printer bed about 256 x 256 mm. The owner has M3 x 10 and M3 x 14 screws: the bridge
+uses the 10s and the phone clamp the 14s. The rifle's joints still need M3 x 20. The phone holder stays adjustable; no phone size was given. Handedness
 and hand size were not given, so the props suit either hand.
 
 ## The app and the sound
@@ -43,6 +43,7 @@ too like the reset, try `hammer-steel` and `anvil-steel` with two M3 x 6 screws.
 - Springs must be checked bent and moving, with play in the pivots, not only for force. The trigger once slid off a foot
   that was too short.
 - Count friction at every contact, and judge the reset by a slow release. A quick one hides a weak spring.
+- Leave room past the end of a screw. The clamp screws hit the back of the nut channel, so it now has a relief slot.
 - Keep fixes to the smallest part. The last two needed only a new spring.
 
 ## Files
@@ -50,12 +51,12 @@ too like the reset, try `hammer-steel` and `anvil-steel` with two M3 x 6 screws.
 | File | Holds |
 |---|---|
 | `DESIGN-BRIEF.md` | the requirements and safety rules |
-| `BUILD-PRINTED.md`, `BUILD-HANDGUN.md`, `BUILD-RIFLE.md` | parts, printing, assembly, tests and check results |
+| `BUILD-PRINTED.md`, `BUILD-HANDGUN.md`, `BUILD-RIFLE.md`, `BUILD-CLAMP.md` | parts, printing, assembly, tests and check results |
 | `BUILD.md` | the same for the first click module |
 | `cad/printed_geometry.py` | click module side profiles, spring sizes and the 2D mechanism checks |
 | `cad/printed_module.py` | builds the click module from those profiles |
-| `cad/stand_in.py` | shared by handgun and rifle: grip, module mount, phone holder, lower jaw, fits |
-| `cad/handgun.py`, `cad/rifle.py` | the rest of each prop |
+| `cad/stand_in.py` | shared by handgun, rifle and clamp: grip, module mount, phone holder, lower jaw, fits |
+| `cad/handgun.py`, `cad/rifle.py`, `cad/clamp.py` | the rest of each design |
 | `cad/build.py` | rebuilds, checks and exports everything except the first click module |
 | `cad/*.sc`, `*.step`, `print/` | generated: change the Python, not these |
 
@@ -63,8 +64,9 @@ too like the reset, try `hammer-steel` and `anvil-steel` with two M3 x 6 screws.
 
 Needs `solidcraft-cli`, and Python with `numpy` and `shapely`.
 
-    python cad/build.py /tmp/standin              # rebuild and check, takes about a minute
+    python cad/build.py /tmp/standin              # rebuild and check, takes one to two minutes
     python cad/build.py /tmp/standin --install    # the same, and copy into cad/ and print/ if all checks pass
+    python cad/build.py /tmp/standin --only clamp # just the clamp, without numpy and shapely; also takes --install
 
 It lists which print files changed, so the owner knows what to reprint. It does not check overhangs, wall thickness or bending, so
 redo those by hand after changing shapes, and update the tables in the build guides and the pictures in `cad/`.
