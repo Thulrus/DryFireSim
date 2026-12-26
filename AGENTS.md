@@ -43,8 +43,8 @@ owner's machine after changing `trigger.js`.
 - `test/synthcam.js`: simulated camera images with known true aim. `test/reference-trajectories.json`: four loads.
 - `vendor/`: three.js 0.188.0, PeerJS 1.5.5, qrcode-generator 2.0.4 (all MIT). `three.module.js` needs
   `three.core.js` beside it.
-- `stand-in/DESIGN-BRIEF.md`: brief for 3D-printed handgun and rifle props. It quotes the limits in `trigger.js`, so
-  update it if those change.
+- `stand-in/`: 3D-printed handgun and rifle props. **Read `stand-in/STATUS.md` first** for what is designed, printed and
+  waiting. `stand-in/DESIGN-BRIEF.md` quotes the limits in `trigger.js`, so update it if those change.
 
 ## Behaviour to preserve
 
@@ -100,5 +100,7 @@ room, safe backstop behind the monitor.
 
 ## Suggested next steps
 
+0. For the printed props, follow `stand-in/STATUS.md`. A stronger trigger return spring was designed on 2026-12-25; once it is
+   fitted, the reset may sound different from the one in `test/stand-in-pulls.wav`, so train and test again.
 1. Try the click detector live on the printed trigger and on real rifles, including bolt cycling, and adjust the defaults in `trigger.js`.
 2. Continue with anything left in `PLAN.md`, such as ignoring clicks while the rifle is moving fast.

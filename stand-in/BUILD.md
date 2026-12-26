@@ -1,12 +1,10 @@
 # Stand-in build guide
 
-Status 2026-12-25: **step 1 of the brief only**, the click module on a test handle. It has been checked in CAD but not
-printed. The phone cradle, bridge, handgun and rifle are not started: the brief says to stop until this module passes
-its print test.
+Status 2026-12-25: the **first click module**, with steel pins and wire springs, on a test handle. Checked in CAD, never
+printed. The all-printed module in `BUILD-PRINTED.md` is the one in use, and the handgun and rifle are built around that;
+this one is kept as a fallback and does not fit them as drawn. For the whole picture see `STATUS.md`.
 
 ![Click module with the cover off](cad/click-module.png)
-
-A second design with no bought parts is in `BUILD-PRINTED.md`.
 
 ## How it works
 

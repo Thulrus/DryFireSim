@@ -1,7 +1,7 @@
 # DryFireSim stand-ins: design brief
 
 For the agent designing these in SolidCraft. This describes what to build and why; the shapes are yours to choose.
-Nothing here has been built yet. Numbers marked *(app)* come from the app's code or geometry and are firm. The
+Progress is in `STATUS.md`; this page is the original requirements. Numbers marked *(app)* come from the app's code or geometry and are firm. The
 rest are starting points: change them if you have a reason, and say so.
 
 ## Goal

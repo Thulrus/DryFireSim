@@ -1,7 +1,8 @@
 # All-printed click module: build guide
 
 Status 2026-12-25: a second design for step 1 of the brief, with **no bought parts**. The first design, with steel pins
-and wire springs, is in `BUILD.md` and is unchanged. This one has been printed once.
+and wire springs, is in `BUILD.md` and is unchanged. This one is printed and working, apart from slow resets; the spring below fixes that but is not printed yet.
+Overall progress is in `STATUS.md`.
 
 **Fit fix, 2026-12-25.** In the first print, no part fitted on the posts. The gaps were too small for a printed fit. All
 the tight fits are now looser, and the post holes have chamfered ends. The mechanism has not changed.
@@ -14,17 +15,21 @@ the tight fits are now looser, and the post holes have chamfered ends. The mecha
 | Anvil in its slot | 0.1 mm | 0.15-0.25 mm |
 | Spring's thick end in its pocket | 0.15-0.2 mm | 0.15-0.3 mm |
 
-The tray and handle files are unchanged, so prints of those can be kept. Print the hammer first and try it on a post
-before printing the rest.
+The owner's parts printed after this fix fit and work.
 
 **Reset fix, 2026-12-25.** With the first spring the trigger stuck at the end of a pull. The nose on top of the trigger
 slides forward under the foot of the upper spring arm; the foot was too short, so the nose slipped out in front of it.
-The foot now reaches 1.4 mm further forward, with a ramp ahead of that so the nose can slide back under it. **Only
+The foot now reaches 1.0 mm further forward, with a ramp ahead of that so the nose can slide back under it. **Only
 `spring.3mf` changed.**
+
+**Stronger return, 2026-12-25.** The printed module reset after a quick pull but only about half the time after a slow one:
+the return arm barely beat the friction. The upper arm is now thicker (4.2 mm, was 3.8) and pressed further at rest (2.0 mm,
+was 1.2), so it pushes about twice as hard near the end of the return. The pull goes up by about 2.4 N. **Only `spring.3mf`
+changed.** A little candle wax or silicone grease on the posts and under the arm's foot also helps.
 
 ![All-printed module with the cover off](cad/printed-module.png)
 
-The handgun in `BUILD-HANDGUN.md` replaces the test handle.
+The handgun and rifle replace the test handle.
 
 ## How it works
 
@@ -32,7 +37,7 @@ The trigger (blue), its folding pawl and a small front bumper are one print. Pul
 turns the hammer (red). After about 7 mm the hammer slips off and its lower end hits the anvil (yellow, bottom).
 The green part does the work of both springs: the lower arm drives the hammer, the upper one returns the trigger.
 
-Printed springs weaken mainly when they are left bent. These are only slightly bent at rest (about 0.3% strain) and bend
+Printed springs weaken mainly when they are left bent. These are only slightly bent at rest (0.3% strain in the lower arm, 0.5% in the upper) and bend
 fully only during a pull (up to 1.2%). The spring and the anvil are separate parts, so they can be replaced.
 
 ## Print
@@ -80,13 +85,14 @@ shots, none on release.** Then repeat after about 500 pulls to see whether the s
 | Still releases and resets with play in the pivots (2D) | yes | yes up to 0.3 mm too close; at 0.4 mm it releases at or too near the stop |
 | Pawl passes the hammer on reset (2D) | yes | yes, same range |
 | Collisions through a full pull and reset (3D, 49 positions) | none | none; the spring is checked separately in 2D, next row |
-| Spring through a full pull and reset (2D, bent shape, with pivot and seat play, up to 2 degrees past the stop) | trigger nose stays under the foot; nothing else touches | at least 1.1 mm of foot left; 0.55 mm or more to the housing, about 3 mm to other parts |
+| Spring through a full pull and reset (2D, bent shape, with pivot and seat play, up to 2 degrees past the stop) | trigger nose stays under the foot; nothing else touches | at least 1.2 mm of foot left; 0.5 mm or more to the housing, over 1.6 mm to other parts |
 | Trigger travel to release / to the stop | handgun 8-10, rifle 5-8 mm | 7.0 / 8.9 mm |
-| Peak pull | handgun 15-25, rifle 8-15 N | 11 N calculated, perhaps 13-15 N with friction |
+| Peak pull | handgun 15-25, rifle 8-15 N | 13 N calculated, perhaps 15-18 N with friction |
+| Slow reset: spring force over what is needed after friction | above 1 | 3.3-6.2 expected; 1.1 in the worst case tried (high friction, loose pivots, pawl strip twice as stiff). The previous spring: 1.6-3.0 and 0.5 |
 | Strike energy | - | 32 mJ, close to the first design with its suggested spring |
 | Release to strike | under 10 ms | under 2 ms, calculated |
 | Hammer mass | under 5 g | 2.7 g |
-| Highest spring strain | about 1.2% chosen as the limit | hammer arm 1.2%, return arm under 1%, pawl strip under 0.5% |
+| Highest spring strain | about 1.2% chosen as the limit | hammer arm 1.2%, return arm 1.2%, pawl strip under 0.5% |
 | Gaps between moving parts | 0.3 mm | 0.3 mm or more, except where they are meant to touch between the bumper and the front wall (0.24 mm), and the seats of the anvil and spring (0.15 mm at the tightest side) |
 | Overhangs past 45 degrees | none | only small ledges in the handle's pin holes, and the screw holes of the steel parts |
 | Rebuilds when changed | yes | yes, with `clr_move` 0.2 and 0.4, `clr_pivot` 0.2 and 0.4, `grip_w` 34 |
@@ -108,8 +114,9 @@ CAD cannot show loudness, reset noise, feel or how long the spring lasts.
 ## Changing the design
 
 `cad/printed-module.sc` opens in SolidCraft. The spring is drawn unbent, so it overlaps the hammer and trigger slightly;
-that overlap is its preload. The steel hammer and anvil are in the file too, hidden. To change the side profiles or the
+that overlap is its preload. The steel hammer and anvil are in the file too, in the same place as the plain ones. To change the side profiles or the
 spring thickness (`MAIN_T`, `RET_T`), edit `cad/printed_geometry.py`, run it to check the mechanism, then:
 
-    python printed_module.py out.json
-    solidcraft-cli run out.json --save printed-module.sc
+    python cad/build.py /tmp/standin --install
+
+That checks and exports the handgun and rifle too, since both contain this module.

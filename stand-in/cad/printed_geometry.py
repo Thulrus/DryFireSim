@@ -7,7 +7,7 @@ SEAT degrees above the shelf; the load of a pull closes that gap.
 import numpy as np
 from shapely.geometry import Polygon, Point, LineString, box
 from shapely.affinity import rotate, translate
-from shapely.ops import unary_union as U
+from shapely.ops import unary_union as U, nearest_points
 
 T, D = (-6.0, 21.0), 26.1
 H = (T[0] - D, 21.0)
@@ -47,10 +47,10 @@ def head(back): return [(back, 7.6), (-27.6, 7.6), (-27.6, 13.5), (H[0]+4.6, 18)
 HEAD_PLAIN, HEAD_SCREW = head(STRIKE_Y), head(STRIKE_Y + 3)
 # --- spring: one piece, two leaves from a root at the rear. Lower one drives the hammer, upper one returns the trigger
 MAIN_Z = BUMP[1] + BUMP_R; ROOT_Y = -51.0
-MAIN_T, MAIN_TIP, RET_T, RET_TIP = 3.5, 1.6, 3.8, 1.8
+MAIN_T, MAIN_TIP, RET_T, RET_TIP = 3.5, 1.6, 4.2, 2.0
 MAIN_END, RET_END = -24.6, -12.6
-PRE_MAIN, PRE_RET = 0.7, 1.2          # how far each leaf is held bent at rest
-RET_Z = MAIN_Z + 6.6                  # underside of the upper leaf
+PRE_MAIN, PRE_RET = 0.7, 2.0          # how far each leaf is held bent at rest
+RET_Z = MAIN_Z + 10.4 - RET_T  # the top stays put, so any thickness fits the same tray;                # underside of the upper leaf
 LEG_Z = HORN_TIP[1] + HORN_R
 def leaf(z, t0, t1, y1, pre, y_c, n=8):
     """Parabolic thickness for even stress; flat underside, drawn unbent (lower by its preload)."""
@@ -63,7 +63,7 @@ MAIN = leaf(MAIN_Z, MAIN_T, MAIN_TIP, MAIN_END, PRE_MAIN, BUMP[0])
 RET = leaf(RET_Z, RET_T, RET_TIP, RET_END, PRE_RET, HORN_TIP[0])
 # Foot of the upper leaf. The trigger's nose slides 2.8 mm forward under it during a pull, so the flat must reach well
 # past the nose at full travel; the ramp ahead of it lets the nose slide back under if it is ever pushed too far.
-FOOT, RAMP = -11.2, 0.8
+FOOT, RAMP = -11.6, 0.8
 LEG = [(-15.4, LEG_Z - PRE_RET), (FOOT, LEG_Z - PRE_RET), (FOOT + RAMP, LEG_Z - PRE_RET + RAMP), (FOOT + RAMP, LEG_Z - PRE_RET + 1.9),
        (-12.6, RET_Z - .4), (-12.6, RET_Z + .4), (-15.4, RET_Z + .4)]
 ROOT = [(-55.4, 17.15), (ROOT_Y, 17.15), (ROOT_Y, RET_Z + RET_T), (-55.4, RET_Z + RET_T)]
@@ -128,6 +128,20 @@ def ride(polys, z0, y_c, body, hi=9.0):
         if bent(polys, z0, y_c, m).intersection(body).area > 1e-4: lo = m
         else: hi = m
     return hi
+def reset_margin(dD, mu, stiff):
+    """Slow release: spring torque left after friction at the pivot and foot, over what folding the pawl needs. Must stay above 1."""
+    ham = translate(hammer, -dD, 0); T0 = np.array(T); cr = lambda a, b: a[0]*b[1] - a[1]*b[0]; worst = 99.0
+    ks = E_MOD*W*FLEX_T**3/12/FLEX_L*stiff; k1 = beam(RET_T, RET_TIP, HORN_TIP[0] - ROOT_Y, 1.0)[0]
+    for d, l in reset(dD=dD):
+        if not l: continue
+        a, b = (np.array(p.coords[0]) for p in nearest_points(pawl_at(d, l + .4), ham)); n = (a - b)/np.hypot(*(a - b)); t = np.array([-n[1], n[0]])
+        rp, rt = b - np.array(turn(P, -d, T)), b - T0
+        fold, back = np.array([rp[1], -rp[0]]), np.array([-rt[1], rt[0]])
+        f = n - mu*np.sign((back - (back @ n)/(fold @ n)*fold) @ t)*t; m = -cr(rp, f)
+        need = np.inf if m <= 0 else -cr(rt, f)*ks*np.radians(l)/m
+        y, z = np.array(turn(HORN_TIP, -d, T)) - T0
+        worst = min(worst, k1*(PRE_RET + z - (HORN_TIP[1] - T[1]))*(-y - mu*(z + HORN_R) - mu*POST/2)/need)
+    return float(worst)
 def spring_check(d, h, lift, play=(0, 0), slack=0.0):
     """Both leaves resting on the moving parts: foot left ahead of the nose, and gaps to everything they must not touch."""
     mv = lambda g: translate(g, *play)
@@ -182,3 +196,4 @@ if __name__ == '__main__':
     for play, slack, over in (((0, 0), 0, 0), ((.3, 0), .25, 0), ((-.3, 0), -.2, 0), ((.21, -.21), .25, 2), ((.3, 0), -.2, 2)):
         rows = [spring_check(d + (over if d == STOP else 0), h, l, play, slack) for d, h, l in cyc]
         print(f'spring, pivot play {play}, seat play {slack}, {over} deg past the stop:', {k: round(min(r[k] for r in rows), 2) for k in rows[0]})
+    print('slow reset margin, friction .3/.4/.5:', {f'strip x{k}, pivot play {dD}': [round(reset_margin(dD, mu, k), 1) for mu in (.3, .4, .5)] for k in (1, 2) for dD in (0, -.3)})

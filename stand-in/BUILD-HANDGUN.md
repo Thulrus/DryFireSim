@@ -1,6 +1,7 @@
 # Handgun stand-in: build guide
 
-Status 2026-12-25: steps 2 and 3 of the brief together. Checked in CAD, **not printed yet**. It uses the click module from
+Status 2026-12-25: steps 2 and 3 of the brief together. Checked in CAD; `fit-test` and `lower-jaw`
+are being printed, the rest is **not printed yet**. It uses the click module from
 `BUILD-PRINTED.md` as it is, and replaces the test handle, so `print/printed/handle.3mf` is not needed.
 
 ![Handgun stand-in](cad/handgun.png)
@@ -24,7 +25,7 @@ PETG or PLA, 0.2 mm layers, 5 walls, 25% infill, no supports. The files are the 
 down on its flat top, so use a brim. Use a bright colour.
 
 **Print `fit-test` and `lower-jaw` first.** The column should slide through the jaw by hand, and the nuts should slide
-down the channel without turning. If not, stop there: the bridge uses the same sizes (`M3` and `NUT` in `cad/handgun.py`).
+down the channel without turning. If not, stop there: the bridge uses the same sizes (`M3` and `NUT` in `cad/stand_in.py`).
 
 ## Assembly
 
@@ -74,11 +75,11 @@ Sideways is negative when the lens is to the right of the sights as you hold it,
 | Same with 100 g in the grip | - | about 630 g, balancing 16 mm ahead |
 | Bed | 256 x 256 mm | largest part 168 x 124 mm, 102 mm tall |
 | Overhangs past 45 degrees | none | short bridges only: the 3 mm wide floor of the sight groove, screw heads, nut pockets, pin catches |
-| Trigger pull | 15-25 N | **not met**: about 13-15 N with friction |
+| Trigger pull | 15-25 N | about 15-18 N with friction, with the stronger return spring; not measured |
 | Walls on loaded parts | 3 mm | met except beside slots, nuts and pin catches (1-1.5 mm) |
 
 Not provable in CAD: grip on the phone, zero after refitting, comfort, and whether the app hears the click. The click
-tested poorly with the app before this was designed. If the sound has to change, only the click module needs replacing.
+tested poorly with the app at first; the detector has since been rewritten (see `STATUS.md`). If the sound has to change, only the click module needs replacing.
 
 ## Safety
 
@@ -87,7 +88,8 @@ for a gun. Print it in bright colours, keep it indoors, and never carry or show 
 
 ## Changing the design
 
-    python cad/handgun.py out.json
-    solidcraft-cli run out.json --in cad/printed-module.sc --save cad/handgun.sc
+Edit `cad/handgun.py`, or `cad/stand_in.py` for anything shared with the rifle, then:
+
+    python cad/build.py /tmp/standin --install
 
 In SolidCraft, `phone_l`, `phone_w` and `phone_t` move the jaw and the reference phone to suit another phone.
