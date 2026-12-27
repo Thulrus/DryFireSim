@@ -37,6 +37,7 @@ owner's machine after changing `trigger.js`.
   `drag.js` (tables from py-ballisticcalc 3.1.1), `keep-awake.js` (screen wake lock, used by both pages).
 - `js/net/link.js`: WebRTC pairing through PeerJS, clock sync, and a BroadcastChannel link for `local-` codes.
 - `js/phone/app.js`: phone UI. `js/phone/trigger.js`: `TriggerDetector`, the microphone click detector.
+  `js/phone/exposure.js`: `ExposureControl`, sets shutter and ISO from the brightness of the markers' white squares.
   `js/phone/mic-worklet.js`: captures audio off the main thread, so camera tracking cannot cause gaps.
 - `js/range/app.js`: PC UI, modes, setup steps, shots, log. `scene.js`: three.js range. `targets.js`: stage
   list, hit tests and scoring. `course.js`: rules and timer for scored stages (no DOM, unit tested). `landscapes.js`: each stage's setting as data (ground, light, sky, plants, props, flags). `terrain.js`: ground height, scattered plants and line of sight (no three.js, unit tested). `scenery.js`: draws the setting. `sound.js`: synthesized sounds.
@@ -63,6 +64,10 @@ owner's machine after changing `trigger.js`.
   checklist has five steps, including the trigger sound, so nobody is told to dry fire while the mic is off.
 - **The phone's Armed/Safe switch blocks every shot in Phone Mode**, including zeroing, stage starts and the PC's own Fire
   button (`isSafe()`). It travels in `hello`, so it survives a reconnect. Training still works on Safe.
+- **Exposure holds still.** It changes only when marker white is clearly wrong, or the markers are lost for a while, and never
+  while locked. Chrome skips a whole `advanced` constraint set, without an error, if one value is out of range, so put each camera
+  setting in its own set. In Chrome on Android, manual exposure without `exposureTime` uses an old shutter time, and
+  `getSettings().focusDistance` is what was asked for, not where autofocus ended up.
 - **A lost link repairs itself.** The phone redials once it has paired, and the PC keeps its code across reloads (per tab).
 - **A zero from an earlier visit is labelled** ("from last time"), because the phone may have moved on its mount.
 - **The PC announces each sound it plays** (`sound` message) so the phone's microphone ignores it. New sounds must

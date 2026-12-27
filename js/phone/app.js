@@ -6,11 +6,13 @@ import { LensCalibrator } from '../core/lens.js';
 import { connectClient, normalizePeerId } from '../net/link.js';
 import { TriggerDetector } from './trigger.js';
 import { KeepAwake } from '../core/keep-awake.js';
+import { ExposureControl, markerWhite } from './exposure.js';
 
 const $ = id => document.getElementById(id);
 
 const LENS_KEY_PREFIX = 'dryfiresim.lensK1.v1.';
 const RES_KEY = 'dryfiresim.phoneMaxW.v1';
+const EXPOSURE_KEY_PREFIX = 'dryfiresim.exposure.v1.'; // per camera: { level, bias }
 const DOCK_KEY = 'dryfiresim.phoneDock.v1';
 const VIEW_KEY = 'dryfiresim.phoneViewZoom.v1';
 
@@ -65,6 +67,8 @@ const state = {
   safe: false,       // set by the Armed/Safe switch: nothing may fire
   locked: false,
   refocusing: false,
+  exposure: null, // ExposureControl for the running camera
+  layoutKnown: false, // until paired, the markers cannot be recognized
   pcZeroed: false,
   pcZeroing: false,
   zeroSamples: 0,
@@ -121,7 +125,9 @@ function nextStep() {
   if (!state.running) return { step: 'stepCam', hint: 'Paired. Next, let the phone see the PC screen.', label: 'Start Camera', run: () => startCamera($('cameraSelect').value) };
   if (!state.micEnabled) return { step: 'stepTrig', hint: 'Turn the mic on so your trigger click fires the shot. Or skip it and tap FIRE on the Shoot Screen.', label: 'Turn Mic On', run: () => setMic(true) };
   if (!state.trigger.profile) return { step: 'stepTrig', hint: 'Teach it your trigger, so other sounds do not fire. It takes four dry pulls.', label: 'Train Trigger', run: startTriggerTrain };
-  if (!state.locked) return { step: 'stepCam', hint: 'Clamp the phone to the rifle and point it at the PC screen until the markers are outlined. If the picture is blurry, tap Refocus & Lock.' };
+  if (!state.locked) return { step: 'stepCam', hint: 'Clamp the phone to the rifle and point it at the PC screen until the markers are outlined. ' + (state.exposure?.locked
+    ? 'If the picture is too bright or dark, move the Brightness slider or unlock the exposure.'
+    : 'If the picture is blurry, tap Refocus & Lock.') };
   return { hint: state.pcZeroed ? 'Ready to shoot.' : 'Ready. Zero from the Shoot Screen.' };
 }
 
@@ -352,6 +358,7 @@ function linkLost(why) {
 function handlePcMessage(msg) {
   if (msg.type === 'layout' && msg.layout) {
     state.layout = msg.layout;
+    state.layoutKnown = true;
     state.tracker.setLayout(msg.layout);
     logMsg(`Layout synced (${msg.layout.w}×${msg.layout.h}).`);
   } else if (msg.type === 'zero-state') {
@@ -458,7 +465,8 @@ async function startCamera(deviceId = '') {
     updateLensUi();
     await listCameras();
     setupCameraControls();
-    await lockFocusExposure();
+    await lockFocus();
+    startExposure(gen);
     awake.want(true);
     state.running = true;
     applyMediaFit();
@@ -479,6 +487,8 @@ function stopCamera() {
   try { state.stream?.getTracks().forEach(t => t.stop()); } catch {}
   state.stream = null;
   state.track = null;
+  state.exposure = null;
+  updateExposureUi();
   updateSteps();
 }
 
@@ -502,13 +512,45 @@ function setupCameraControls() {
     : 'Manual focus lock not exposed by this browser.';
 }
 
-/** Let the camera adjust to what it sees now, then hold focus and exposure there. */
+function startExposure(gen) {
+  const key = EXPOSURE_KEY_PREFIX + state.cameraLabel;
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(key)) || {}; } catch {}
+  const save = () => { try { localStorage.setItem(key, JSON.stringify(saved)); } catch {} };
+  state.exposure = new ExposureControl(state.track, {
+    start: saved.level ?? null,
+    bias: saved.bias ?? 0,
+    onChange: () => { if (gen === state.camGen) updateExposureUi(); },
+    onGood: level => { saved.level = level; save(); },
+  });
+  state.saveBias = bias => { saved.bias = bias; save(); };
+  $('expSlider').value = state.exposure.bias;
+  updateExposureUi();
+}
+
+function updateExposureUi() {
+  const e = state.exposure;
+  $('expSlider').disabled = !e?.applied || e.kind === 'none';
+  $('expLockBtn').disabled = $('sExpBtn').disabled = !e?.canLock;
+  $('expLockBtn').textContent = e?.locked ? 'Unlock Exposure' : 'Lock Exposure';
+  $('sExpBtn').textContent = e?.locked ? 'Exp: Locked' : 'Exp: Auto';
+  $('expInfo').textContent = !e ? 'Exposure follows the markers on the PC screen.' : `${e.locked ? 'Locked. ' : ''}${e.describe()}`;
+}
+
+function toggleExposureLock() {
+  const e = state.exposure;
+  if (!e?.canLock) return;
+  e.setLocked(!e.locked);
+  if (state.shootMode) showToast(e.locked ? 'Exposure locked' : 'Exposure follows the markers', 'ok', 1800);
+}
+
+/** Let the camera focus on what it sees now, then hold focus there. */
 async function refocusAndLock() {
   const track = state.track;
   if (!track?.applyConstraints) return;
   const caps = track.getCapabilities?.() || {};
   const auto = {};
-  for (const mode of ['focusMode', 'exposureMode', 'whiteBalanceMode']) {
+  for (const mode of ['focusMode', 'whiteBalanceMode']) {
     if (caps[mode]?.includes('continuous')) auto[mode] = 'continuous';
   }
   state.refocusing = true;
@@ -519,14 +561,15 @@ async function refocusAndLock() {
     await new Promise(r => setTimeout(r, 1800));
   }
   const same = track === state.track; // false if the camera was restarted meanwhile
-  if (same) await lockFocusExposure();
+  if (same) await lockFocus();
   state.refocusing = false;
   updateSteps();
   if (!same) return;
   if (state.pcZeroed) logMsg('Focus changed, so zero the rifle again.');
 }
 
-async function lockFocusExposure() {
+/** Hold focus and white balance. Exposure is ExposureControl's job. */
+async function lockFocus() {
   if (!state.track?.applyConstraints) return;
   const caps = state.track.getCapabilities?.() || {};
   const adv = {};
@@ -537,12 +580,14 @@ async function lockFocusExposure() {
   } else if (caps.focusMode?.includes('single-shot')) {
     adv.focusMode = 'single-shot';
   }
-  if (caps.exposureMode?.includes('manual')) adv.exposureMode = 'manual';
-  if (caps.whiteBalanceMode?.includes('manual')) adv.whiteBalanceMode = 'manual';
-  if (Object.keys(adv).length) {
+  // Separate sets, because the browser silently skips a whole set if any value in it is out of range.
+  const sets = [];
+  if (Object.keys(adv).length) sets.push(adv);
+  if (caps.whiteBalanceMode?.includes('manual')) sets.push({ whiteBalanceMode: 'manual' });
+  if (sets.length) {
     try {
-      await state.track.applyConstraints({ advanced: [adv] });
-      logMsg(`Locked: ${Object.keys(adv).join(', ')}`);
+      await state.track.applyConstraints({ advanced: sets });
+      logMsg(adv.focusMode && state.track?.getSettings?.().focusMode === 'continuous' ? 'The camera kept its own autofocus.' : 'Focus locked.');
     } catch (e) {
       logMsg(`Partial lock (${e?.message || 'unsupported'})`);
     }
@@ -790,6 +835,7 @@ function processFrame(gen) {
     }
 
     const r = state.tracker.process(grayBuf, w, h);
+    if (state.layoutKnown) state.exposure?.update(r ? markerWhite(grayBuf, w, h, r.corners) : null, t0);
     const t1 = performance.now();
     state.procSum += t1 - t0;
 
@@ -831,6 +877,7 @@ function processFrame(gen) {
       state.fpsLast = t1;
       $('fpsText').textContent = `${state.fps.toFixed(0)} fps · ${state.procMs.toFixed(0)}ms`;
       $('sFpsPill').textContent = `${state.fps.toFixed(0)} fps`;
+      updateExposureUi();
       updateSteps();
     }
   }
@@ -848,6 +895,13 @@ $('resSelect').addEventListener('change', e => {
   if (state.running) startCamera(state.deviceId);
 });
 $('lockBtn').addEventListener('click', refocusAndLock);
+$('expLockBtn').addEventListener('click', toggleExposureLock);
+$('sExpBtn').addEventListener('click', toggleExposureLock);
+$('expSlider').addEventListener('input', e => {
+  const bias = parseFloat(e.target.value);
+  state.exposure?.setBias(bias);
+  state.saveBias?.(bias);
+});
 $('nextBtn').addEventListener('click', () => nextStep().run?.());
 $('zoomSlider').addEventListener('input', async e => {
   const z = parseFloat(e.target.value);

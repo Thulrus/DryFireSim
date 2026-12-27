@@ -205,6 +205,12 @@
       <div class="row">
         <select id="cameraSelect" style="flex:1" aria-label="Camera"><option value="">Rear camera (default)</option></select>
       </div>
+      <div class="row">
+        <span class="muted">Brightness</span>
+        <input id="expSlider" type="range" min="-3" max="3" step="0.25" value="0" aria-label="Brightness" disabled />
+        <button id="expLockBtn" disabled>Lock Exposure</button>
+      </div>
+      <div id="expInfo" class="muted" style="margin:0 2px 8px">Exposure follows the markers on the PC screen.</div>
       <div id="zoomRow" class="row" style="display:none">
         <span class="muted">Zoom</span>
         <input id="zoomSlider" type="range" min="1" max="5" step="0.1" value="1" />
@@ -309,6 +315,7 @@
         <button id="exitShootBtn" class="ghost">Setup</button>
         <button id="sZoomBtn" class="ghost">View: Fill</button>
         <button id="sDockBtn" class="ghost">Dock: Bot</button>
+        <button id="sExpBtn" class="ghost" disabled>Exp: Auto</button>
         <button id="sAimBtn" class="ghost" disabled>Aim: Cross</button>
         <button id="sMarkersBtn" class="ghost">Boxes: On</button>
         <button id="sDimBtn" class="ghost">Dark</button>

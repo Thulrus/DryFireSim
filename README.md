@@ -36,6 +36,8 @@ For quick same-machine testing without a real phone camera, click **Open Phone P
 
 Both screens stay on while you practice, if the browser allows it, and say so if it does not. If the connection drops or either page reloads, the phone pairs again by itself while both pages are open.
 
+The phone sets its camera exposure from the markers on your screen and holds it there, so a dark room does not blow out the picture. Use the **Brightness** slider if you want it lighter or darker, and **Lock Exposure** (or **More > Exp** on the Shoot Screen) to stop it changing at all. This needs a browser with manual exposure, such as Chrome on most Android phones. Elsewhere it can only nudge the camera's own auto exposure.
+
 The phone's Shoot Screen has an **Armed/Safe** switch. On Safe, nothing fires, so you can handle the rifle freely. It only controls this app: it does not make a firearm safe. To change or hide the marker that follows your aim, use **Aim Marker** in the Range tab, or **More > Aim** on the phone.
 
 ## Mouse Mode Controls
