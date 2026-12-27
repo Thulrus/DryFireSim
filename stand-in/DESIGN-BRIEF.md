@@ -84,7 +84,7 @@ hard anvil. When the trigger is released, its tip flexes or pivots back past the
 | Item | Starting value |
 |---|---|
 | Grip | 50 mm front to back, 30 mm wide, 100 mm tall, raked 18 degrees |
-| Trigger reach, back of grip to trigger face | 70 mm |
+| Trigger reach, back of grip to trigger face | 70 mm (64 mm since 2026-12-27, at the owner's request) |
 | Trigger | 8-10 mm travel, 15-25 N pull |
 | Trigger guard opening | at least 30 x 25 mm |
 | Sight radius | 150 mm |
@@ -123,7 +123,7 @@ the grip for optional weight (washers or coins).
 
 ## Model setup
 
-- Millimetres. X right, **Y forward toward the screen**, Z up. Origin at the centre of the trigger face, at rest.
+- Millimetres. X right, **Y forward toward the screen**, Z up. Origin at the centre of the trigger face, at rest, as first drawn. The face is now 5.5 mm behind it.
 - Drive the design from named parameters: phone length, width and thickness, clearances, trigger reach, length of pull.
 - Include a phone-sized block (165 x 78 x 9.5 mm) and a camera cone as reference bodies for the checks.
 
@@ -152,9 +152,11 @@ Sound, grip slip and trigger feel cannot be proven in CAD. Say so, and leave the
 
 ## Files to deliver
 
-- `stand-in/cad/`: SolidCraft design files and STEP exports
-- `stand-in/print/`: one 3MF or STL per part, already in its print orientation
-- `stand-in/BUILD.md`: parts list, print settings, assembly steps, check results and the camera offsets
+One folder per design, holding:
+
+- the SolidCraft design file and STEP export
+- `print/`: one 3MF per part, already in its print orientation
+- `BUILD.md`: parts list, print settings, assembly steps, check results and the camera offsets
 
 ## Ask the owner first
 

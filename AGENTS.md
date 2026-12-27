@@ -45,7 +45,7 @@ owner's machine after changing `trigger.js`.
 - `vendor/`: three.js 0.188.0, PeerJS 1.5.5, qrcode-generator 2.0.4 (all MIT). `three.module.js` needs
   `three.core.js` beside it.
 - `stand-in/`: 3D-printed handgun and rifle props, and a clamp and two mounts (rail, M-LOK) that hold the phone on other objects. **Read `stand-in/STATUS.md` first** for what is designed, printed and
-  waiting. `stand-in/DESIGN-BRIEF.md` quotes the limits in `trigger.js`, so update it if those change.
+  waiting, and for the folder layout (one folder per design; the Python is in `stand-in/source/`). `stand-in/DESIGN-BRIEF.md` quotes the limits in `trigger.js`, so update it if those change.
 
 ## Behaviour to preserve
 
@@ -118,8 +118,8 @@ room, safe backstop behind the monitor.
 
 ## Suggested next steps
 
-0. For the printed props, follow `stand-in/STATUS.md`. A stronger trigger return spring was designed on 2026-12-25; once it is
-   fitted, the reset may sound different from the one in `test/stand-in-pulls.wav`, so train and test again.
+0. For the printed props, follow `stand-in/STATUS.md`. The click module was redesigned for low friction on 2026-12-27; once it is
+   printed, the strike and reset may sound different from the one in `test/stand-in-pulls.wav`, so train and test again.
 1. Try the December 2026 setup changes on the real phone: whether the screen stays on, reconnecting after the phone was locked,
    and whether **Refocus & Lock** really refocuses. They were only tested in a desktop browser with a simulated camera.
 2. Try the click detector live on the printed trigger and on real rifles, including bolt cycling, and adjust the defaults in `trigger.js`.
