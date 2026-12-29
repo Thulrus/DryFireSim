@@ -14,6 +14,7 @@ node_modules/
 *.wav
 *.m4a
 *.mp3
+debug-logs/
 
 # Local tool settings
 .vscode/settings.json

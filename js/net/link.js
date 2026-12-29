@@ -239,6 +239,8 @@ export function connectClient(rawId, handlers = {}) {
   return {
     id: targetId,
     isConnected: () => !!(conn && conn.open),
+    /** Bytes not sent yet. If this grows, the network is too slow and everything the PC gets is late. */
+    waiting: () => conn?.dataChannel?.bufferedAmount ?? 0,
     send: obj => {
       if (!conn || !conn.open) return false;
       try { conn.send(obj); return true; } catch { return false; }

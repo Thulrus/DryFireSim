@@ -1,7 +1,7 @@
 // On-device acoustic dry-fire trigger click detector.
 // Processes microphone audio locally and emits click timestamps only; audio never leaves the device.
 
-const STORAGE_KEY = 'dryfiresim.triggerProfile.v3'; // v3: examples of clicks, and in older profiles of sounds to ignore
+const STORAGE_KEY = 'dryfiresim.triggerProfile.v4'; // v4: v3 could have learned a faint creak instead of the strike
 const SETTINGS_KEY = 'dryfiresim.triggerSettings.v3';
 
 // Band edges in DFT bins for a 256-sample window: about 190 Hz to 24 kHz at 48 kHz.
@@ -12,9 +12,14 @@ const ENV_STEPS = 30; // loudness per millisecond, from 5 ms before the strike t
 const ENV_SLIDE = 3;  // milliseconds two envelopes may be shifted to line up
 
 // Training, in milliseconds
-const TRAIN_SETTLE = 600;      // after Listen is pressed, skip the tap itself
-const TRAIN_TIMEOUT = 8000;    // stop listening if no pull comes
+const TRAIN_PRESS = 250;       // skip the tap of the finger landing on the button
+const TRAIN_RELEASE = 40;      // and the one of it lifting off
+const TRAIN_SHORTEST = 300;    // a hold with less listening time than this was probably a tap
+const TRAIN_LONGEST = 10000;   // stop listening if the button is never let go
 const TRAIN_MAX_PULLS = 8;     // stop asking if the pulls never agree
+const TRAIN_LOUDER = 1.5;      // a later sound in the same hold replaces an earlier one if this much louder: a strike beats the
+                               // creak before it, but a reset does not beat its strike
+const SAME_LEVEL = 4;          // pulls of one trigger differ in loudness by less than this factor
 const SAME_SOUND = 0.8;        // two recordings of one sound match at least this well
 
 /** What a click sounds like: tone (16 bands, log scale) and how its loudness changes over time.
@@ -72,6 +77,8 @@ function matchTo(sound, examples) {
   return s.length > 1 ? (s[0] + s[1]) / 2 : s[0] ?? 0;
 }
 
+const median = list => list.slice().sort((a, b) => a - b)[(list.length - 1) >> 1];
+
 const isFeature = f => Array.isArray(f?.env) && f.env.length === ENV_STEPS && Array.isArray(f.spec) && f.spec.length === 16;
 
 export class TriggerDetector {
@@ -92,6 +99,7 @@ export class TriggerDetector {
     this.minPeak = 0.025;
     this.minMatch = 0.8;    // how closely a sound must match the trained click (0 to 1)
     this.cooldownMs = 320;
+    this.debug = null; // { audio(samples, sampleRate, firstSample, endMs), event(name, data) }, set only while recording a debug log
     this.quietSpans = []; // [fromMs, toMs] in which the PC is playing its own sounds
     this.resetAudio();
 
@@ -143,29 +151,34 @@ export class TriggerDetector {
   }
 
   /**
-   * Learn the trigger one pull at a time. Nothing is recorded until listenForPull(), and then only the first click,
-   * so the user can reset the trigger or make any other noise between pulls.
+   * Learn the trigger one pull at a time. The user marks each one: beginPull() when the button goes down, endPull() when it
+   * comes up. Nothing outside that is recorded, so resets and handling between pulls do not matter.
    * onTrainProgress gets { phase, n, target }, where n pulls are recorded and phase is one of:
-   * 'ready' (waiting for listenForPull), 'wait' (skipping the button tap), 'listen', 'got', 'unheard', 'again',
+   * 'ready' (waiting for beginPull), 'wait' (skipping the button tap), 'listen', 'got', 'unheard', 'short', 'again',
    * 'done' or 'failed'.
    */
   startTraining(target = 4) {
     this.training = true;
-    this.train = { target, listenAt: null, open: false, pulls: [] };
+    this.train = { target, from: null, to: null, open: false, best: null, pulls: [] };
     this.reportTraining('ready');
   }
 
-  /** Record the next click as a trigger pull. */
-  listenForPull() {
-    if (!this.training || this.train.listenAt !== null) return;
-    this.train.listenAt = performance.now() + TRAIN_SETTLE;
-    this.train.open = false;
+  /** The user is holding the button: the trigger's sound is somewhere between now and endPull(). */
+  beginPull() {
+    if (!this.training || this.train.from !== null) return;
+    Object.assign(this.train, { from: performance.now() + TRAIN_PRESS, to: null, open: false, best: null });
     this.reportTraining('wait');
+  }
+
+  /** The button was let go. The pull is taken once the audio up to here has been examined. */
+  endPull() {
+    if (!this.training || this.train.from === null || this.train.to !== null) return;
+    this.train.to = performance.now() - TRAIN_RELEASE;
   }
 
   /** Forget the last recorded pull, for when it was some other sound. */
   undoPull() {
-    if (!this.training || this.train.listenAt !== null || !this.train.pulls.length) return;
+    if (!this.training || this.train.from !== null || !this.train.pulls.length) return;
     this.train.pulls.pop();
     this.reportTraining('ready');
   }
@@ -177,6 +190,7 @@ export class TriggerDetector {
 
   reportTraining(phase) {
     const { pulls, target } = this.train;
+    this.debug?.event('train', { phase, n: pulls.length, peaks: pulls.map(p => p.peak) });
     this.onTrainProgress?.({ phase, n: pulls.length, target });
   }
 
@@ -194,8 +208,11 @@ export class TriggerDetector {
     if (this.quietSpans.length > 30) this.quietSpans.shift();
   }
 
+  /** Quieter sounds are not looked at. In training and after it, that includes any much quieter than the trigger. */
   get threshold() {
-    return Math.max(this.minPeak, this.ambient * this.sensitivity);
+    const pulls = this.train?.pulls;
+    const known = this.training ? (pulls.length ? median(pulls.map(p => p.peak)) / SAME_LEVEL : 0) : this.profile?.minPeak ?? 0;
+    return Math.max(this.minPeak, this.ambient * this.sensitivity, known);
   }
 
   /** Resolves true when listening, or false if stop() was called first. Safe to call twice. */
@@ -212,6 +229,7 @@ export class TriggerDetector {
         echoCancellation: false,
         noiseSuppression: false,
         autoGainControl: false,
+        voiceIsolation: false,
         channelCount: 1,
       },
       video: false,
@@ -224,6 +242,7 @@ export class TriggerDetector {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     const ctx = this.ctx = new AudioCtx();
     this.resetAudio();
+    this.debug?.event('mic', { label: stream.getAudioTracks?.()[0]?.label, settings: stream.getAudioTracks?.()[0]?.getSettings?.(), sampleRate: ctx.sampleRate });
 
     const src = ctx.createMediaStreamSource(stream);
     const mute = ctx.createGain();
@@ -289,13 +308,14 @@ export class TriggerDetector {
     const sr = buffer.sampleRate || 48000;
     const ms = n => Math.round((n * sr) / 1000);
 
-    const keep = Math.min(this.hist.length, ms(150));
+    const keep = Math.min(this.hist.length, ms(350));
     const hist = new Float32Array(keep + ch.length);
     hist.set(this.hist.subarray(this.hist.length - keep));
     hist.set(ch, keep);
     this.histStart += this.hist.length - keep;
     this.hist = hist;
     const end = this.histStart + hist.length;
+    this.debug?.audio(ch, sr, end - ch.length, nowMs);
 
     let peak = 0;
     for (let i = 0; i < ch.length; i++) peak = Math.max(peak, Math.abs(ch[i]));
@@ -308,32 +328,35 @@ export class TriggerDetector {
     if (this.levels.length < 15) { this.scanFrom = end; return; } // learn the room first
 
     // A click is judged 60 ms after it starts, once it is clear whether the sound died away.
-    // Its timestamp is still that of the first loud sample.
-    const need = ms(60);
+    // Its timestamp is still that of the first loud sample. Without training there is no telling a creak from the strike
+    // after it, so wait longer for something louder.
+    const settled = this.training || this.profile, lookMs = settled ? 40 : 160;
+    const need = ms(lookMs + 20);
     let at = Math.max(this.scanFrom, this.histStart);
     while (at + need <= end) {
       if (Math.abs(hist[at - this.histStart]) < this.threshold) { at++; continue; }
       const tOnset = nowMs - ((end - at) / sr) * 1000;
       // A faint tick just before the strike must not use up the strike's turn.
-      const skip = this.louderSoon(at - this.histStart, ms);
+      const skip = this.louderSoon(at - this.histStart, ms, lookMs);
       if (skip) { at += skip; continue; }
       const used = this.judge(at - this.histStart, tOnset, ms);
-      at += used ? ms(this.training ? 100 : this.cooldownMs) : need;
+      // Only a shot blocks what follows. After anything else, the strike may be milliseconds away.
+      at += used ? ms(this.cooldownMs) : ms(10);
     }
     this.scanFrom = at;
     if (this.training) this.stepTraining(nowMs - ((end - at) / sr) * 1000);
   }
 
-  /** Samples to skip from hist[i] if a sound over 5 times louder starts within 40 ms, else 0. */
-  louderSoon(i, ms) {
+  /** Samples to skip from hist[i] if a sound over 5 times louder starts within lookMs, else 0. */
+  louderSoon(i, ms, lookMs) {
     const h = this.hist;
     let first = 0;
     for (let k = i; k < i + ms(8); k++) first = Math.max(first, Math.abs(h[k]));
-    for (let k = i + ms(8); k < i + ms(40); k++) if (Math.abs(h[k]) > 5 * first) return k - i;
+    for (let k = i + ms(8); k < i + ms(lookMs); k++) if (Math.abs(h[k]) > 5 * first) return k - i;
     return 0;
   }
 
-  /** Decide whether the sound starting at hist[i] is a trigger click. Returns true if it was used. */
+  /** Decide whether the sound starting at hist[i] is a trigger click. Returns true if it fired. */
   judge(i, tOnset, ms) {
     const h = this.hist;
     const rms = (from, to) => {
@@ -346,9 +369,14 @@ export class TriggerDetector {
 
     let peak = 0;
     for (let k = i; k < i + ms(20); k++) peak = Math.max(peak, Math.abs(h[k]));
-    const sharp = peak > 5 * rms(i - ms(25), i - ms(1)); // starts suddenly
-    const brief = rms(i + ms(40), i + ms(60)) < 0.18 * peak; // and dies away
+    const before = rms(i - ms(25), i - ms(1)), after = rms(i + ms(40), i + ms(60));
+    const sharp = peak > 5 * before;    // starts suddenly
+    const brief = after < 0.18 * peak;  // and dies away
+    const verdict = (reason, more) => {
+      this.debug?.event('sound', { verdict: reason, sample: this.histStart + i, tOnset, peak, before, after, threshold: this.threshold, ambient: this.ambient, training: this.training, ...more });
+    };
     if (!sharp || !brief) {
+      verdict(sharp ? 'too-long' : 'not-sudden');
       this.onReject?.({ reason: 'not-a-click', peak });
       return false;
     }
@@ -357,36 +385,42 @@ export class TriggerDetector {
     while (Math.abs(h[start]) < 0.35 * peak) start++;
     const sound = soundFeature(h, start, ms);
     if (this.training) {
+      verdict('candidate');
       this.addTrainingSound(sound, peak, tOnset);
-      return true;
+      return false;
     }
 
     let match = 1;
     if (this.profile) {
-      if (peak < this.profile.minPeak) {
-        this.onReject?.({ reason: 'quiet', peak, minPeak: this.profile.minPeak });
-        return false;
-      }
       match = matchTo(sound, this.profile.clicks);
       const other = matchTo(sound, this.profile.others);
       if (match < this.minMatch) {
+        verdict('mismatch', { match });
         this.onReject?.({ reason: 'mismatch', peak, match, minMatch: this.minMatch });
         return false;
       }
       if (other >= match) {
+        verdict('reset', { match, other });
         this.onReject?.({ reason: 'reset', peak, match, other });
         return false;
       }
     }
+    verdict('fired', { match });
     this.onClick?.({ t: tOnset, peak, match, source: 'mic' });
     return true;
   }
 
   addTrainingSound(sound, peak, t) {
     const tr = this.train;
-    if (tr.listenAt === null || t < tr.listenAt) return;
-    tr.listenAt = null;
-    tr.pulls.push({ click: sound, peak });
+    if (tr.from === null || t < tr.from || (tr.to !== null && t > tr.to)) return;
+    if (!tr.best || peak > TRAIN_LOUDER * tr.best.peak) tr.best = { click: sound, peak, t };
+  }
+
+  /** Keep the sound chosen for this pull. */
+  finishPull() {
+    const tr = this.train;
+    tr.from = null;
+    tr.pulls.push(tr.best);
     const enough = tr.pulls.length >= tr.target;
     const prof = enough ? this.buildProfile(tr.pulls, tr.target) : null;
     if (prof) this.saveProfile(prof);
@@ -396,14 +430,18 @@ export class TriggerDetector {
     if (!this.training) this.train = null;
   }
 
-  /** Report when listening opens, and give up if no pull comes. t is how far the audio has been examined. */
+  /** Report when listening opens, and finish the pull once the button is up. t is how far the audio has been examined. */
   stepTraining(t) {
     const tr = this.train;
-    if (tr.listenAt === null || t < tr.listenAt) return;
-    if (t - tr.listenAt > TRAIN_TIMEOUT) {
-      tr.listenAt = null;
-      this.reportTraining('unheard');
-    } else if (!tr.open) {
+    if (tr.from === null) return;
+    if (tr.to === null && t - tr.from > TRAIN_LONGEST) tr.to = t; // the release was never heard of
+    if (tr.to !== null) {
+      if (t < tr.to) return;
+      if (tr.best) { this.finishPull(); return; }
+      const short = tr.to - tr.from < TRAIN_SHORTEST;
+      tr.from = null;
+      this.reportTraining(short ? 'short' : 'unheard');
+    } else if (!tr.open && t >= tr.from) {
       tr.open = true;
       this.reportTraining('listen');
     }
@@ -411,7 +449,8 @@ export class TriggerDetector {
 
   /** A profile from the pulls whose clicks agree with each other, or null if fewer than `target` do. */
   buildProfile(pulls, target) {
-    const alike = pulls.map(p => pulls.filter(q => similarity(p.click, q.click) >= SAME_SOUND));
+    const alike = pulls.map(p => pulls.filter(q => similarity(p.click, q.click) >= SAME_SOUND
+      && Math.max(p.peak, q.peak) < SAME_LEVEL * Math.min(p.peak, q.peak)));
     const good = alike.reduce((a, b) => (b.length > a.length ? b : a));
     if (good.length < target) return null;
     const clicks = good.map(p => p.click);

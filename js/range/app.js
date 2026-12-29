@@ -3,6 +3,8 @@ import { buildLayout, drawMarkers } from '../core/markers.js';
 import { aimAtBreak, makeZero, solveAim } from '../core/aim.js';
 import { atmosphere, dopeAt, PRESET_LOADS, simulateShot, solveZeroAngle, YD_TO_FT } from '../core/ballistics.js';
 import { ClockSync, createHost, randomRoomCode } from '../net/link.js';
+import { holdButton } from '../core/hold-button.js';
+import { startDebugLog } from '../core/debug-log.js';
 import { qrcode } from '../../vendor/qrcode.mjs';
 import { RangeScene } from './scene.js';
 import { RangeAudio } from './sound.js';
@@ -306,8 +308,8 @@ function updateSetupChecklist() {
     state.setupStep = current;
   }
   const tr = state.training;
-  $('trainStepBtn').disabled = !state.phoneConnected || !!tr?.hearing;
-  $('trainStepBtn').textContent = !tr ? 'Train Trigger (4×)' : tr.hearing ? 'Listening…' : `Listen for Pull ${tr.n + 1}`;
+  $('trainStepBtn').disabled = !state.phoneConnected;
+  $('trainStepBtn').textContent = !tr ? 'Train Trigger (4×)' : tr.hearing ? 'Let Go After the Click' : `Hold for Pull ${tr.n + 1}`;
   $('skipTriggerBtn').textContent = tr ? 'Cancel' : 'Skip';
   $('zeroStartBtn').textContent = state.zeroing ? 'Cancel Zero' : state.zero ? 'Zero Again (3×)' : 'Start Zero (3×)';
   $('widthWarn').textContent = window.outerWidth < screen.width * 0.95
@@ -332,6 +334,8 @@ function sendZeroState(extra = {}) {
 }
 
 let bannerTimer = null;
+
+const sendPull = cmd => state.link?.send({ type: 'cmd', cmd });
 
 function sendNotice(text, level = 'warn') {
   clearTimeout(bannerTimer);
@@ -440,7 +444,30 @@ function startHost(requestedId = null, retried = false) {
   }
 }
 
+let debug = null; // DebugLog, only with the local server's --debug
+const poseLog = { n: 0, ageMax: 0, gapMax: 0, last: 0 };
+
+startDebugLog('pc').then(log => {
+  debug = log;
+  if (!log) return;
+  setInterval(() => {
+    log.event('pc', { poses: poseLog.n, ageMax: Math.round(poseLog.ageMax), gapMax: Math.round(poseLog.gapMax), rtt: clock.rttMs, offset: clock.offsetMs, connected: state.phoneConnected, zeroed: !!state.zero });
+    Object.assign(poseLog, { n: 0, ageMax: 0, gapMax: 0 });
+  }, 1000);
+});
+
+/** How late the phone's poses arrive, for the debug log. */
+function logMessage(msg) {
+  if (msg.type !== 'pose') { if (msg.type !== 'pong') debug.event('from-phone', msg); return; }
+  const now = performance.now();
+  poseLog.n++;
+  poseLog.ageMax = Math.max(poseLog.ageMax, now - clock.toLocal(msg.t));
+  if (poseLog.last) poseLog.gapMax = Math.max(poseLog.gapMax, now - poseLog.last);
+  poseLog.last = now;
+}
+
 function handlePhoneMessage(msg) {
+  if (debug) logMessage(msg);
   if (msg.type === 'pong') {
     clock.record(msg.t0, msg.tRemote);
     $('rttStat').textContent = `${clock.rttMs.toFixed(0)} ms`;
@@ -1490,9 +1517,10 @@ function wireEvents() {
   $('aimSize').addEventListener('input', e => { state.settings.aimSize = parseFloat(e.target.value); saveSettings(); });
 
   $('newCodeBtn').addEventListener('click', () => startHost());
+  holdButton($('trainStepBtn'), () => !!state.training, () => sendPull('train-hold'), () => sendPull('train-release'));
   $('trainStepBtn').addEventListener('click', () => {
     state.skipTrigger = false;
-    state.link?.send({ type: 'cmd', cmd: state.training ? 'train-listen' : 'train-trigger' });
+    state.link?.send({ type: 'cmd', cmd: 'train-trigger' });
   });
   $('skipTriggerBtn').addEventListener('click', () => {
     if (state.training) { state.link?.send({ type: 'cmd', cmd: 'train-cancel' }); return; }
@@ -1565,12 +1593,17 @@ function wireEvents() {
     $('dialPill').textContent = `Dial ${state.dialElevMrad >= 0 ? '+' : ''}${state.dialElevMrad.toFixed(1)} / ${state.dialWindMrad >= 0 ? 'R' : 'L'}${Math.abs(state.dialWindMrad).toFixed(1)} mrad`;
   }, { passive: false });
 
+  let spaceHeld = false;
+  const letGo = () => { if (spaceHeld) { spaceHeld = false; sendPull('train-release'); } };
+  window.addEventListener('keyup', e => { if (e.code === 'Space') letGo(); });
+  window.addEventListener('blur', letGo);
   window.addEventListener('keydown', e => {
     if (!$('safetyModal').classList.contains('hidden')) return;
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
     if (e.code === 'Space') {
       e.preventDefault();
-      if (state.training) state.link?.send({ type: 'cmd', cmd: 'train-listen' });
+      if (e.repeat) return; // holding Space through a training pull must not turn into shots
+      if (state.training) { spaceHeld = true; sendPull('train-hold'); }
       else if (state.zeroing) captureZeroSample();
       else fireShot(performance.now(), 'key');
     } else if (e.code === 'Escape') {

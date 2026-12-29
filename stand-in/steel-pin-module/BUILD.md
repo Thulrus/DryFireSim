@@ -62,7 +62,7 @@ Hammer spring choices. The pull is calculated without friction, so expect roughl
 
 Hold or tape the phone about 10 cm in front of the module, never over the trigger opening.
 
-1. In the app, train the microphone on four pulls, pressing Listen just before each pull.
+1. In the app, train the microphone on four pulls: hold the button, pull the trigger, and let go of the button before the reset.
 2. Do 50 slow pulls with slow releases. **Pass: at least 49 shots, and none on release.**
 3. Do 20 quick pulls, then shake the handle. Shaking should not fire a shot.
 

@@ -30,6 +30,12 @@ Run `node tools/serve.mjs` for a phone (HTTPS, port 8443), or add `--http` for t
 Two trigger tests need the private `test/stand-in-pulls.wav` and are skipped where it is missing, so run them on the
 owner's machine after changing `trigger.js`.
 
+## Recording a session to find faults
+
+`node tools/serve.mjs --debug` makes both pages record to `debug-logs/` (private, not in git): camera and tracker figures each second,
+images when tracking is lost, all microphone audio, and why each sound was accepted or rejected. The phone shows a "Recording" label.
+VS Code task: **Serve HTTPS + RECORD**. Never make this the default. Then run `node tools/debug-report.mjs`. The code is in `js/core/debug-log.js` and `js/phone/camera-log.js`; it does nothing without that server.
+
 ## Files
 
 - `js/core/`: `markers.js` (eight coded markers), `detector.js` (`MarkerTracker`), `homography.js`, `lens.js`
@@ -78,9 +84,12 @@ owner's machine after changing `trigger.js`.
   stages report corrections in inches, the others in mrad.
 - **A click is judged 60 ms after it starts** (sudden, brief, and like the trained click), but keeps its true time.
   "Like" compares loudness over time as well as tone: the printed trigger's strike is two hits 5 ms apart, its reset one
-  hit with nearly the same tone. Training records only the first click after the user presses Listen, because the owner found that
-  automatic listening picked up handling noise and resets. On the owner's recording, no reset fires without training on resets.
+  hit with nearly the same tone. In training the user holds a button through each pull and lets go before the reset (`hold-button.js`), because the owner found
+  that automatic listening picked up handling noise and resets. On the owner's recording, no reset fires without training on resets.
   Zeroing and shots both use the aim from just before that time.
+- **A faint creak or tick must not stand in for the strike.** Training keeps the loudest sound in the hold, sounds much quieter than
+  the trained pull are not looked at, and a rejected sound skips only 10 ms. Before 2026-12-26 the first sharp sound won, so training could learn
+  a creak, after which strikes were ignored and resets fired.
 
 ## Conventions
 
@@ -118,6 +127,8 @@ room, safe backstop behind the monitor.
 
 ## Suggested next steps
 
+- **Open fault:** the owner reports that tracking gets worse over about five minutes until it freezes or says it has no lock with the whole screen
+  in view. The cause is not known. The marker tracker alone recovers in simulation. Get a `--debug` recording of it from the phone first.
 0. For the printed props, follow `stand-in/STATUS.md`. The click module was redesigned for low friction on 2026-12-27; once it is
    printed, the strike and reset may sound different from the one in `test/stand-in-pulls.wav`, so train and test again.
 1. Try the December 2026 setup changes on the real phone: whether the screen stays on, reconnecting after the phone was locked,

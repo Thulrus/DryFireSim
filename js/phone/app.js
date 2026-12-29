@@ -7,6 +7,9 @@ import { connectClient, normalizePeerId } from '../net/link.js';
 import { TriggerDetector } from './trigger.js';
 import { KeepAwake } from '../core/keep-awake.js';
 import { ExposureControl, markerWhite } from './exposure.js';
+import { holdButton } from '../core/hold-button.js';
+import { startDebugLog } from '../core/debug-log.js';
+import { CameraLog } from './camera-log.js';
 
 const $ = id => document.getElementById(id);
 
@@ -73,6 +76,8 @@ const state = {
   pcZeroing: false,
   zeroSamples: 0,
   toastTimer: null,
+  debug: null,     // DebugLog, only with the local server's --debug
+  cameraLog: null,
 };
 
 const video = $('video');
@@ -119,7 +124,7 @@ function updateSteps() {
 /** The one thing to do next: { step, hint, label, run }. No label means there is nothing to press. */
 function nextStep() {
   if (!window.isSecureContext) return { hint: 'This page cannot use the camera because its address does not start with https://. Open the https:// address instead.' };
-  if (state.trigger?.training) return { step: 'stepTrig', hint: state.trainText, label: listenLabel(), run: listenForPull, busy: hearing() };
+  if (state.trigger?.training) return { step: 'stepTrig', hint: state.trainText, label: holdLabel() };
   if (state.dialing) return { step: 'stepPair', hint: state.everPaired ? 'Lost the PC. Reconnecting…' : 'Connecting to the PC…' };
   if (!state.paired) return { step: 'stepPair', hint: 'Scan the QR code on the PC, or type the code shown under it.', label: 'Pair with PC', run: connect };
   if (!state.running) return { step: 'stepCam', hint: 'Paired. Next, let the phone see the PC screen.', label: 'Start Camera', run: () => startCamera($('cameraSelect').value) };
@@ -137,7 +142,6 @@ function updateNext() {
   if ($('nextHint').textContent !== next.hint) $('nextHint').textContent = next.hint;
   $('nextBtn').hidden = !next.label;
   if (next.label) $('nextBtn').textContent = next.label;
-  $('nextBtn').disabled = !!next.busy;
   $('enterShootBtn').className = next.step ? '' : 'ok';
 }
 
@@ -146,9 +150,9 @@ function updateFireLabels() {
   document.body.classList.toggle('training', training);
   const undoable = training && !hearing() && state.trainN > 0;
   $('trainUndoBtn').disabled = $('sTrainUndoBtn').disabled = !undoable;
-  $('shootFireBtn').disabled = training ? hearing() : state.safe;
+  $('shootFireBtn').disabled = !training && state.safe;
   $('shootFireBtn').className = training ? 'primary' : 'danger';
-  $('shootFireBtn').textContent = training ? listenLabel()
+  $('shootFireBtn').textContent = training ? holdLabel()
     : state.safe ? 'Shots off'
     : state.pcZeroing ? `Capture Zero (${state.zeroSamples}/3)`
     : 'Fire / Tap Shot';
@@ -356,6 +360,7 @@ function linkLost(why) {
 }
 
 function handlePcMessage(msg) {
+  if (msg.type === 'layout' || msg.type === 'sound') state.debug?.event('from-pc', msg);
   if (msg.type === 'layout' && msg.layout) {
     state.layout = msg.layout;
     state.layoutKnown = true;
@@ -403,7 +408,8 @@ function handlePcMessage(msg) {
     else if (msg.cmd === 'lens-stop') stopLensCal();
     else if (msg.cmd === 'lens-clear') clearLensCal();
     else if (msg.cmd === 'train-trigger') { if (!state.trigger.training) startTriggerTrain(); }
-    else if (msg.cmd === 'train-listen') listenForPull();
+    else if (msg.cmd === 'train-hold') state.trigger.beginPull();
+    else if (msg.cmd === 'train-release') state.trigger.endPull();
     else if (msg.cmd === 'train-cancel') cancelTrain();
   }
 }
@@ -427,7 +433,7 @@ async function listCameras() {
 function scheduleNextFrame(gen) {
   if (!state.running || gen !== state.camGen) return;
   if (typeof video.requestVideoFrameCallback === 'function') {
-    video.requestVideoFrameCallback(() => processFrame(gen));
+    video.requestVideoFrameCallback((_, meta) => processFrame(gen, meta));
   } else {
     requestAnimationFrame(() => processFrame(gen));
   }
@@ -456,6 +462,7 @@ async function startCamera(deviceId = '') {
     video.srcObject = stream;
     await video.play();
     state.track = stream.getVideoTracks()[0];
+    state.cameraLog?.watch(state.track);
     const settings = state.track.getSettings?.() || {};
     state.deviceId = settings.deviceId || deviceId;
     state.cameraLabel = state.track.label || 'default';
@@ -675,12 +682,13 @@ function initTrigger() {
     },
     onTrainProgress: ({ phase, n, target }) => {
       const text = {
-        ready: `Get set, press Listen, then pull the trigger. ${n} of ${target} done.`,
-        wait: 'Wait…',
-        listen: 'Listening. Pull the trigger now.',
-        got: `Got pull ${n} of ${target}. Reset the trigger, then press Listen before the next pull.`,
-        unheard: 'No click heard. Move the phone closer to the trigger, then press Listen and try again.',
-        again: 'Those pulls did not all sound alike. Press Listen and pull once more.',
+        ready: `Hold the button, pull the trigger, then let go of the button before you reset. ${n} of ${target} done.`,
+        wait: 'Keep holding…',
+        listen: 'Listening. Pull the trigger, then let go of the button.',
+        got: `Got pull ${n} of ${target}. Reset the trigger, then hold the button for the next pull.`,
+        unheard: 'No click heard while you held the button. Move the phone closer to the trigger and try again.',
+        short: 'That was too quick. Keep holding the button until after the trigger clicks.',
+        again: 'Those pulls did not all sound alike. Hold the button and pull once more.',
         done: 'Trained. Only sounds like your trigger will fire.',
         failed: 'Training failed: the pulls sounded too different. Move the phone closer or to a quieter place and try again.',
       }[phase];
@@ -759,10 +767,9 @@ async function startTriggerTrain() {
   state.trigger.startTraining();
 }
 
-/** Waiting for a pull right now, so there is nothing to press. */
+/** The button is held and a pull is being recorded. */
 const hearing = () => state.trainPhase === 'wait' || state.trainPhase === 'listen';
-const listenLabel = () => (hearing() ? 'Listening…' : `Listen for Pull ${state.trainN + 1}`);
-const listenForPull = () => state.trigger.listenForPull();
+const holdLabel = () => (hearing() ? 'Let Go After the Click' : `Hold for Pull ${state.trainN + 1}`);
 const undoPull = () => state.trigger.undoPull();
 
 /** Stop shots at the source. The PC is told too, so its own Fire button and Space key obey the switch. */
@@ -816,7 +823,7 @@ function drawOverlay(r, w, h) {
   }
 }
 
-function processFrame(gen) {
+function processFrame(gen, meta) {
   if (!state.running || gen !== state.camGen) return;
   if (video.readyState >= 2 && video.videoWidth > 0) {
     const t0 = performance.now();
@@ -828,14 +835,20 @@ function processFrame(gen) {
       work.height = h;
       grayBuf = new Uint8Array(w * h);
     }
+    const marks = [], mark = stage => { if (state.cameraLog) marks.push([stage, performance.now()]); };
     wctx.drawImage(video, 0, 0, w, h);
+    mark('draw');
     const img = wctx.getImageData(0, 0, w, h).data;
+    mark('read');
     for (let i = 0, j = 0; i < grayBuf.length; i++, j += 4) {
       grayBuf[i] = (img[j] * 77 + img[j + 1] * 150 + img[j + 2] * 29) >> 8;
     }
 
+    mark('gray');
     const r = state.tracker.process(grayBuf, w, h);
-    if (state.layoutKnown) state.exposure?.update(r ? markerWhite(grayBuf, w, h, r.corners) : null, t0);
+    mark('track');
+    const white = r ? markerWhite(grayBuf, w, h, r.corners) : null;
+    if (state.layoutKnown) state.exposure?.update(white, t0);
     const t1 = performance.now();
     state.procSum += t1 - t0;
 
@@ -867,6 +880,8 @@ function processFrame(gen) {
     }
 
     drawOverlay(r, w, h);
+    mark('ui');
+    if (state.layoutKnown) state.cameraLog?.frame({ t0, marks, meta, result: r, gray: grayBuf, w, h, white });
 
     state.frameCount++;
     if (t1 - state.fpsLast >= 500) {
@@ -885,6 +900,9 @@ function processFrame(gen) {
 }
 
 // Wire UI
+for (const id of ['nextBtn', 'shootFireBtn']) {
+  holdButton($(id), () => !!state.trigger?.training, () => state.trigger.beginPull(), () => state.trigger.endPull());
+}
 $('resSelect').value = String(state.maxW);
 $('pairBtn').addEventListener('click', connect);
 $('startCamBtn').addEventListener('click', () => startCamera($('cameraSelect').value));
@@ -937,7 +955,7 @@ $('matchSlider').addEventListener('input', e => {
 $('enterShootBtn').addEventListener('click', enterShootMode);
 $('exitShootBtn').addEventListener('click', exitShootMode);
 $('sDimBtn').addEventListener('click', togglePowerSave);
-$('shootFireBtn').addEventListener('click', () => (state.trigger.training ? listenForPull() : sendTapShot()));
+$('shootFireBtn').addEventListener('click', sendTapShot);
 $('sSafeBtn').addEventListener('click', () => setSafe(!state.safe));
 for (const id of ['trainUndoBtn', 'sTrainUndoBtn']) $(id).addEventListener('click', undoPull);
 for (const id of ['trainCancelBtn', 'sTrainCancelBtn']) $(id).addEventListener('click', cancelTrain);
@@ -980,6 +998,19 @@ $('shootViewSlot').addEventListener('click', () => {
 });
 
 initTrigger();
+
+const showRecording = on => { $('debugPill').hidden = $('sDebugPill').hidden = !on; };
+startDebugLog('phone', showRecording).then(log => {
+  if (!log) return;
+  state.debug = state.trigger.debug = log;
+  state.cameraLog = new CameraLog(log, () => ({
+    track: state.track, video, exposure: state.exposure, link: state.link,
+    extra: { paired: state.paired, shoot: state.shootMode, dark: state.powerSave, k1: state.lensK1 },
+  }));
+  if (state.track) state.cameraLog.watch(state.track);
+  log.event('trigger-settings', { sensitivity: state.trigger.sensitivity, minMatch: state.trigger.minMatch, profile: state.trigger.profile });
+  showRecording(true);
+});
 
 // Auto-connect if launched via QR code
 const params = new URLSearchParams(location.search);

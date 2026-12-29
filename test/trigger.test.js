@@ -47,8 +47,8 @@ function feed(det, x, sr = SR, events = []) {
     }
   } finally { performance.now = real; }
 }
-/** Press Listen `before` seconds ahead of each time given. */
-const presses = (det, times, before = 0.9) => times.map(t => [t - before, () => det.listenForPull()]);
+/** Hold the button from `before` seconds ahead of each time given until `after` seconds past it. */
+const presses = (det, times, before = 0.9, after = 0.35) => times.flatMap(t => [[t - before, () => det.beginPull()], [t + after, () => det.endPull()]]);
 function listen(x, setup) {
   const clicks = [];
   const det = new TriggerDetector({ onClick: e => clicks.push((e.t - 100000) / 1000) });
@@ -207,7 +207,21 @@ test('real recording: after training on 4 pulls, strikes fire and resets do not'
   }
 });
 
-test('training only records the first click after Listen is pressed', () => {
+test('real recording: a faint creak before each pull hides neither the strike nor the training', needsRecording, () => {
+  for (const early of [0.045, 0.08, 0.15]) for (const loud of [0.03, 0.1]) for (const trained of [true, false]) {
+    const { x, strikes, resets } = pulls([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    for (const t of strikes) for (let i = 0; i < 260; i++) x[Math.round((t - early) * REC_SR) + i] += loud * Math.exp(-i / 80) * Math.cos(i / 2);
+    const clicks = [], det = new TriggerDetector({ onClick: e => clicks.push((e.t - 100000) / 1000) }), what = `${early} s, ${loud}, trained ${trained}`;
+    det.running = true;
+    if (trained) det.startTraining(4);
+    feed(det, x, REC_SR, trained ? presses(det, strikes.slice(0, 4)) : []);
+    const later = strikes.slice(trained ? 4 : 0);
+    assert.equal(later.filter(t => near(clicks, t)).length, later.length, `${what}: missed strikes`);
+    if (trained) assert.equal(resets.filter(t => near(clicks, t)).length, 0, `${what}: fired on resets`);
+  }
+});
+
+test('training only records what happens while the button is held', () => {
   const seen = [], det = new TriggerDetector({ onTrainProgress: e => seen.push(e.phase) });
   det.running = true;
   det.startTraining(3);
@@ -230,14 +244,22 @@ test('training only records the first click after Listen is pressed', () => {
   assert.equal(clicks.length, 3);
 });
 
-test('a wrong sound in training can be undone, and listening gives up by itself', () => {
+test('a wrong sound in training can be undone, and an empty or short hold records nothing', () => {
   const seen = [], det = new TriggerDetector({ onTrainProgress: e => seen.push(`${e.phase} ${e.n}`), onClick: () => seen.push('shot') });
   det.running = true;
   det.startTraining(3);
   const x = addClick(noise(16, 0.003), 2);
-  feed(det, x, SR, [...presses(det, [2]), [3, () => det.undoPull()], [4, () => det.listenForPull()], [15, () => det.cancelTraining()]]);
-  assert.deepEqual(seen, ['ready 0', 'wait 0', 'listen 0', 'got 1', 'ready 0', 'wait 0', 'listen 0', 'unheard 0']);
+  feed(det, x, SR, [...presses(det, [2]), [3, () => det.undoPull()], [4, () => det.beginPull()], [4.1, () => det.endPull()], [5, () => det.beginPull()], [6, () => det.endPull()], [15, () => det.cancelTraining()]]);
+  assert.deepEqual(seen, ['ready 0', 'wait 0', 'listen 0', 'got 1', 'ready 0', 'wait 0', 'short 0', 'wait 0', 'listen 0', 'unheard 0']);
   assert.ok(!det.profile && !det.training);
+});
+
+test('a hold that is never let go ends by itself', () => {
+  const seen = [], det = new TriggerDetector({ onTrainProgress: e => seen.push(e.phase) });
+  det.running = true;
+  det.startTraining(3);
+  feed(det, noise(14, 0.003), SR, [[1, () => det.beginPull()]]);
+  assert.deepEqual(seen, ['ready', 'wait', 'listen', 'unheard']);
 });
 
 test('a faint tick just before the strike does not hide it', () => {

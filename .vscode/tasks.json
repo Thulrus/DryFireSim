@@ -46,6 +46,28 @@
       }
     },
     {
+      "label": "Serve HTTPS + RECORD (saves phone camera and mic to debug-logs)",
+      "type": "shell",
+      "command": "node tools/serve.mjs --debug",
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "dryfiresim-https-server",
+        "pattern": {
+          "regexp": "^$"
+        },
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "^.*",
+          "endsPattern": "DryFireSim HTTPS server:"
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      }
+    },
+    {
       "label": "Run Tests",
       "type": "npm",
       "script": "test",
